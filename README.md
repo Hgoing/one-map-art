@@ -1,5 +1,7 @@
 # 한 장 맵아트
 
+**바로 쓰기: <https://hgoing.github.io/one-map-art/>**
+
 야생에서 구하기 쉬운 블록으로 지도 한 장(1×1)짜리 맵 아트 도안을 만들고, 미리 걸어 보는 웹 도구예요. 그림은 브라우저 안에서만 처리돼요.
 
 ![고양이 맵 아트를 벽에 건 화면](docs/preview.png)
@@ -30,10 +32,20 @@ python3 -m http.server 8128
 
 지도 색은 Java 에디션 26.3의 `MapColor`에서 읽었어요. 도안에는 1.20부터 있던 블록만 써요. 빛에 녹는 얼음과 떨어지는 모래류는 뺐어요.
 
+## 블록 텍스처
+
+벽, 액자, 깔린 모습, 도안에는 게임의 진짜 텍스처를 써요. 저장소에는 텍스처를 넣지 않았어요. 브라우저가 Mojang 서버의 게임 파일에서 필요한 0.5MB만 받아 와요. 막히면 [mcasset.cloud](https://mcasset.cloud)에서 받아요.
+
+게임 버전을 바꾸려면 파일 위치 목록을 다시 만드세요.
+
+```sh
+python3 tools/texture-index.py <client.jar 주소> <버전>
+```
+
 ## 검사
 
 ```sh
 node test.mjs
 ```
 
-Mojang·Microsoft와 관계없는 팬 도구예요. 게임 텍스처는 들어 있지 않아요.
+Mojang·Microsoft와 관계없는 팬 도구예요. 게임 텍스처의 권리는 Mojang에 있어요.

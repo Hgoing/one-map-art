@@ -1,6 +1,7 @@
 import { COLORS, shade } from './lib/palette.js';
 import { N, convert, mapOrigin } from './lib/convert.js';
 import { build, structureNbt, gzip, FILLER } from './lib/schematic.js';
+import { loadTextures, face } from './lib/textures.js';
 
 const $ = id => document.getElementById(id);
 const PRESETS = {
@@ -15,7 +16,7 @@ const FILLER_HEX = '#707070';
 const state = { img: null, cx: 0.5, cy: 0.5, removed: new Set(), choice: {}, focus: null, result: null, showOriginal: false };
 const radio = name => document.querySelector(`input[name=${name}]:checked`).value;
 const canvas = (w, h = w) => Object.assign(document.createElement('canvas'), { width: w, height: h });
-const css = rgb => `rgb(${rgb.join()})`;
+const hexOf = i => '#' + COLORS[i].hex;
 const fmt = n => n.toLocaleString('ko-KR');
 
 /* Picture and crop */
@@ -88,34 +89,38 @@ function refresh() {
 /* Wall view: one block is B px, the camera uses the default 70 degree field of view */
 const B = 128, look = { yaw: 0, pitch: 0 };
 const ROOM = { w: 33, h: 4, d: 14, mapRow: 2.5 };
-const TEXTURES = {
-  oak: (x, y, r) => { const l = y % 4 === 3 ? 0.8 : (y >> 2) % 2 && x === 8 * (y >> 3) + 3 ? 0.86 : 0.95 + ((x >> 2) * 5 + y * 3) % 4 * 0.02 + r * 0.03; return [168 * l, 136 * l, 84 * l]; },
-  brick: (x, y, r) => { const row = y >> 3, seam = row ? 0 : 8; const l = y % 8 === 7 || (x + seam) % 16 === 15 ? 0.7 : y % 8 === 0 ? 1.1 : 0.92 + r * 0.14; return [122 * l, 122 * l, 122 * l]; },
-  white: (x, y, r) => { const l = 0.985 + r * 0.02; return [207 * l, 213 * l, 214 * l]; },
-  spruce: (x, y, r) => { const l = (y % 4 === 3 || x === (y >> 2) * 5 % 16 ? 0.7 : 0.92 + r * 0.12); return [114 * l, 84 * l, 48 * l]; },
-};
-function face(el, kind, w, h, transform) {
+const WALLS = { oak: ['oak_planks', '#a2824e'], brick: ['stone_bricks', '#7a7a7a'], white: ['white_concrete', '#cfd5d6'] };
+function surface(el, tile, w, h, transform) {
   el.width = w * 16; el.height = h * 16;
-  let seed = 7;
-  const tile = Array.from({ length: 256 }, (_, i) => TEXTURES[kind](i % 16, i >> 4, (seed = seed * 16807 % 2147483647) / 2147483647));
-  const ctx = el.getContext('2d'), d = ctx.createImageData(w * 16, h * 16);
-  for (let i = 0; i < d.width * d.height; i++) d.data.set([...tile[(i / d.width | 0) % 16 * 16 + i % d.width % 16], 255], i * 4);
-  ctx.putImageData(d, 0, 0);
+  const ctx = el.getContext('2d');
+  ctx.fillStyle = ctx.createPattern(tile, 'repeat');
+  ctx.fillRect(0, 0, el.width, el.height);
   Object.assign(el.style, { width: w * B + 'px', height: h * B + 'px', transform });
 }
+// The frame of a hung map: a one-pixel-deep birch rim whose front the map covers.
+const RIM = [...document.querySelectorAll('.rim')];
 function drawRoom() {
-  const { w, h, d, mapRow } = ROOM, x = -w * B / 2, top = -mapRow * B;
-  face($('wallface'), $('wallType').value, w, h, `translate3d(${x}px, ${top}px, 0)`);
-  face($('floor'), 'spruce', w, d, `translate3d(${x}px, ${top + h * B}px, 0) rotateX(-90deg) scaleY(-1)`);
-  face($('ceiling'), 'spruce', w, d, `translate3d(${x}px, ${top}px, 0) rotateX(-90deg) scaleY(-1)`);
-  Object.assign($('map').style, { width: B + 'px', height: B + 'px', transform: `translate3d(${-B / 2}px, ${-B / 2}px, ${B / 16}px)` });
+  const { w, h, d, mapRow } = ROOM, x = -w * B / 2, top = -mapRow * B, half = B / 2;
+  const wood = face('spruce_planks', 'top', '#725430'), birch = face('birch_planks', 'top', '#c0af79');
+  const [id, hex] = WALLS[$('wallType').value];
+  surface($('wallface'), face(id, 'side', hex), w, h, `translate3d(${x}px, ${top}px, 0)`);
+  surface($('floor'), wood, w, d, `translate3d(${x}px, ${top + h * B}px, 0) rotateX(-90deg) scaleY(-1)`);
+  surface($('ceiling'), wood, w, d, `translate3d(${x}px, ${top}px, 0) rotateX(-90deg) scaleY(-1)`);
+  Object.assign($('map').style, { width: B + 'px', height: B + 'px', transform: `translate3d(${-half}px, ${-half}px, ${B / 16}px)` });
+  RIM.forEach((el, i) => {
+    surface(el, birch, 1, 1, `rotateZ(${i * 90}deg) translate3d(${-half}px, ${-half}px, 0) rotateX(-90deg) scaleY(-1)`);
+    el.height = 1; el.style.height = B / 16 + 'px';
+    el.getContext('2d').drawImage(birch, 0, 0);
+  });
 }
 function drawCamera() {
   const h = $('room').clientHeight || 600, P = h / 2 / Math.tan(35 * Math.PI / 180), dist = +$('distance').value;
   $('room').style.perspective = P + 'px';
   $('world').style.transform = `translateZ(${P - dist * B}px) rotateX(${look.pitch}deg) rotateY(${look.yaw}deg)`;
   const light = +$('light').value;
-  for (const id of ['wallface', 'floor', 'ceiling']) $(id).style.filter = `brightness(${light * (id === 'wallface' ? 1 : 0.7)})`;
+  // The game shades faces by direction: up 1, south 0.8, sides 0.6, down 0.5.
+  for (const [id, f] of [['wallface', 0.8], ['floor', 1], ['ceiling', 0.5]]) $(id).style.filter = `brightness(${light * f})`;
+  RIM.forEach((el, i) => { el.style.filter = `brightness(${light * [1, 0.6, 0.5, 0.6][i]})`; });
   $('map').style.filter = `brightness(${$('glow').checked ? 1 : light})`;
   $('distOut').textContent = dist + '블록';
 }
@@ -125,24 +130,47 @@ function drawMap() {
   ctx.drawImage(state.showOriginal ? r.src : r.small, 0, 0, 512, 512);
 }
 
-/* Built view */
+/* Built view: 2:1 dimetric, one pre-drawn sprite per block */
+const RISE = 1.2247; // block height over half its on-screen width, for a 30 degree view
+const cam = { zoom: 1, x: 0, y: 0 };
 let isoGeom = null;
+function sprite(id, hex, u) {
+  const tall = id.endsWith('_carpet') ? 1 / 16 : 1, s = Math.max(4, Math.ceil(u)), v = s * RISE * tall;
+  const c = canvas(2 * s, Math.ceil(s + v)), ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = s < 16; ctx.imageSmoothingQuality = 'high';
+  const side = (img, m, light, h) => {
+    ctx.setTransform(...m.map((k, i) => i < 4 ? k / 16 : k));
+    ctx.drawImage(img, 0, 16 - 16 * h, 16, 16 * h, 0, 0, 16, 16);
+    if (light < 1) { ctx.globalCompositeOperation = 'source-atop'; ctx.fillStyle = `rgba(0,0,0,${1 - light})`; ctx.fillRect(0, 0, 16, 16); ctx.globalCompositeOperation = 'source-over'; }
+  };
+  const flank = face(id, 'side', hex);
+  side(flank, [s, s / 2, 0, v, 0, s / 2], 0.8, tall);
+  side(flank, [s, -s / 2, 0, v, s, s], 0.6, tall);
+  side(face(id, 'top', hex), [s, s / 2, -s, s / 2, s, 0], 1, 1);
+  return { c, w: 2 * u, h: c.height * u / s, up: u * RISE * tall };
+}
 function isoRows(from, to) {
-  const { ctx, u, ox, oy } = isoGeom, { built, color, tone } = state.result, { H } = built;
+  const { ctx, u, ox, oy, w, h, get } = isoGeom, { built, color, names } = state.result, { H, base } = built;
+  const put = (id, hex, x, y, z) => {
+    const s = get(id, hex), X = ox + (x - z - 1) * u, Y = oy + (x + z) * u / 2 - y * u * RISE - s.up;
+    if (X < w && Y < h && X + s.w > 0 && Y + s.h > 0) ctx.drawImage(s.c, X, Y, s.w + 0.5, s.h + 0.5); // overlap hides seams
+  };
   for (let z = from; z < to; z++) for (let x = 0; x < N; x++) {
-    const p = (z - 1) * N + x, rgb = z ? COLORS[color[p]].rgb : [112, 112, 112], y = H[z * N + x];
-    const X = ox + (x - z) * u, Y = oy + (x + z) * u / 2 - y * u;
-    const quad = (f, pts) => { ctx.fillStyle = css(rgb.map(v => v * f | 0)); ctx.beginPath(); pts.forEach(([a, b], i) => ctx[i ? 'lineTo' : 'moveTo'](a, b)); ctx.fill(); };
-    quad(0.9, [[X, Y], [X + u, Y + u / 2], [X, Y + u], [X - u, Y + u / 2]]);
-    quad(0.7, [[X - u, Y + u / 2], [X, Y + u], [X, Y + 2 * u], [X - u, Y + 1.5 * u]]);
-    quad(0.52, [[X + u, Y + u / 2], [X, Y + u], [X, Y + 2 * u], [X + u, Y + 1.5 * u]]);
+    const i = z ? color[(z - 1) * N + x] : -1, id = z ? names[i].id : FILLER, y = H[z * N + x] + base;
+    if (id.endsWith('_carpet')) put(FILLER, FILLER_HEX, x, y - 1, z);
+    put(id, z ? hexOf(i) : FILLER_HEX, x, y, z);
   }
 }
 function drawIso() {
-  const c = $('iso'), dpr = devicePixelRatio || 1, high = state.result.built.size[1];
+  const c = $('iso'), dpr = devicePixelRatio || 1, high = state.result.built.size[1] * RISE;
   c.width = c.clientWidth * dpr; c.height = c.clientHeight * dpr;
-  const u = Math.min(c.width / 270, (c.height - 90 * dpr) / (132 + high));
-  isoGeom = { ctx: c.getContext('2d'), u, ox: c.width / 2, oy: 70 * dpr + high * u };
+  const u = Math.min(c.width / 270, (c.height - 90 * dpr) / (132 + high)) * cam.zoom, sprites = new Map();
+  isoGeom = {
+    ctx: c.getContext('2d'), u, w: c.width, h: c.height,
+    ox: c.width / 2 + cam.x * u, oy: 35 * dpr + c.height / 2 - (64 - high / 2 + cam.y) * u,
+    get: (id, hex) => sprites.get(id) ?? sprites.set(id, sprite(id, hex, u)).get(id),
+  };
+  isoGeom.ctx.imageSmoothingEnabled = u < 16;
   const rows = +$('rows').value;
   isoRows(0, rows);
   $('rowOut').textContent = `${rows}/129줄`;
@@ -162,10 +190,18 @@ function play() {
 
 /* Plan view */
 function drawPlan() {
-  const z = +$('planZoom').value, c = $('planCanvas'), ctx = c.getContext('2d'), { small, color } = state.result;
+  const z = +$('planZoom').value, c = $('planCanvas'), ctx = c.getContext('2d'), { names, color } = state.result;
   c.width = c.height = N * z;
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(small, 0, 0, N * z, N * z);
+  ctx.imageSmoothingEnabled = z < 16; ctx.imageSmoothingQuality = 'high';
+  ctx.fillStyle = '#20301a'; ctx.fillRect(0, 0, N * z, N * z); // shows through leaves
+  const tiles = new Map();
+  for (const i of new Set(color)) {
+    const t = canvas(z), tc = t.getContext('2d');
+    tc.imageSmoothingEnabled = z < 16; tc.imageSmoothingQuality = 'high';
+    tc.drawImage(face(names[i].id, 'top', hexOf(i)), 0, 0, z, z);
+    tiles.set(i, t);
+  }
+  for (let p = 0; p < N * N; p++) ctx.drawImage(tiles.get(color[p]), p % N * z, (p / N | 0) * z);
   if (state.focus !== null) {
     ctx.fillStyle = '#14161fd9';
     for (let p = 0; p < N * N; p++) if (color[p] !== state.focus) ctx.fillRect(p % N * z, (p / N | 0) * z, z, z);
@@ -204,7 +240,7 @@ function listMaterials() {
   $('materials').replaceChildren(...list.map(r => {
     const li = document.createElement('li'), c = r.i === null ? null : COLORS[r.i];
     const sw = Object.assign(document.createElement('button'), { className: 'swatch', title: '도안에서 이 블록만 보기' });
-    sw.style.background = c ? '#' + c.hex : FILLER_HEX;
+    sw.style.backgroundImage = `url(${face(r.id, 'top', c ? hexOf(r.i) : FILLER_HEX).toDataURL()})`;
     sw.setAttribute('aria-label', `${r.name} 위치 보기`);
     sw.setAttribute('aria-pressed', c !== null && state.focus === r.i);
     sw.disabled = !c;
@@ -297,6 +333,10 @@ $('tier').onchange = $('style').onchange = refresh;
 const clampLook = () => { look.yaw = Math.max(-55, Math.min(55, look.yaw)); look.pitch = Math.max(-25, Math.min(25, look.pitch)); };
 drag($('room'), (x, y) => { look.yaw += x / 5; look.pitch -= y / 5; clampLook(); drawCamera(); });
 $('room').addEventListener('wheel', e => { e.preventDefault(); $('distance').value = +$('distance').value + Math.sign(e.deltaY) * 0.5; drawCamera(); }, { passive: false });
+drag($('iso'), (x, y) => { const k = (devicePixelRatio || 1) / isoGeom.u; cam.x += x * k; cam.y -= y * k; stop(); drawIso(); });
+const zoomIso = z => { cam.zoom = Math.max(1, Math.min(20, z)); if (cam.zoom === 1) cam.x = cam.y = 0; $('isoZoom').value = cam.zoom; stop(); drawIso(); };
+$('iso').addEventListener('wheel', e => { e.preventDefault(); zoomIso(cam.zoom * Math.exp(-e.deltaY / 400)); }, { passive: false });
+$('isoZoom').oninput = () => zoomIso(+$('isoZoom').value);
 $('distance').oninput = $('light').onchange = $('glow').onchange = drawCamera;
 $('wallType').onchange = drawRoom;
 $('compare').onclick = () => { state.showOriginal = !state.showOriginal; $('compare').setAttribute('aria-pressed', state.showOriginal); drawMap(); };
@@ -318,3 +358,5 @@ $('copyList').onclick = async () => {
 drawRoom();
 applyPreset();
 load('samples/cat.svg');
+loadTextures().then(() => { drawRoom(); if (state.result) { drawView(); listMaterials(); } })
+  .catch(() => { $('texNote').hidden = false; });
