@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { COLORS, shade } from './lib/palette.js';
 import { MAP as N, convert, heights, mapOrigin } from './lib/convert.js';
+import { light } from './lib/light.js';
+import { project } from './lib/project.js';
 import { build, structureNbt, FILLER } from './lib/schematic.js';
 
 const opts = { stairs: false, maxColors: 99, dither: 0, despeckle: 0, lines: 0, sharpen: 0, saturation: 1, contrast: 1, brightness: 0 };
@@ -55,6 +57,23 @@ assert.equal(structureNbt(b)[0], 10);
   for (const p of [0, N, 2 * N, w * N, w * N + N, w * h - 1]) assert.equal(r.color[p], at(p % w, p / w | 0));
   const s = build(Array(w * h).fill('stone'), heights(new Uint8Array(w * h).fill(2), w, h), w, h);
   assert.deepEqual(s.size, [384, 257, 257]);
+}
+
+// Light colors match lightmap.fsh evaluated with the game's own constants.
+const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 0.006, `${a} vs ${b}`));
+near(light('day').map, [1, 1, 1]);
+near(light('torch').map, [0.95, 0.88, 0.74]);
+near(light('night').map, [0.28, 0.28, 0.5]);
+near(light('night', true).map, [1, 0.959, 0.952]); // level 210/16 = 13.125
+near(light('night', true).wall, [0.28, 0.28, 0.5]);
+
+// Seen straight on at one screen pixel per map pixel, the wall view is the map itself. Turned, it never blends.
+{
+  const px = Uint32Array.from({ length: N * N }, (_, i) => i + 1), src = { w: N, h: N, px }, view = { w: N, h: N, focal: N * 2 };
+  const at = cam => { const out = new Uint32Array(N * N); project(out, view, src, { cols: 1, rows: 1, z: 0 }, cam); return out; };
+  assert.deepEqual(at({ eye: 2, yaw: 0, pitch: 0 }), px);
+  const turned = at({ eye: 3, yaw: 40, pitch: 10 });
+  assert.ok(turned.some(v => v) && turned.every(v => v <= N * N));
 }
 
 assert.deepEqual(mapOrigin(300, 500), { x: 192, z: 447 });

@@ -1,7 +1,9 @@
 import { COLORS, shade } from './lib/palette.js';
-import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=4';
-import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=4';
+import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=5';
+import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=5';
 import { loadTextures, face } from './lib/textures.js';
+import { light } from './lib/light.js?v=5';
+import { project } from './lib/project.js?v=5';
 
 const $ = id => document.getElementById(id);
 const PRESETS = {
@@ -101,17 +103,20 @@ function paint(rgbAt) {
 let queued = 0;
 function refresh() {
   if (!state.img || queued) return;
-  queued = requestAnimationFrame(() => { queued = 0; compute(); drawMap(); drawView(); listMaterials(); showOrigin(); });
+  queued = requestAnimationFrame(() => { queued = 0; compute(); drawView(); listMaterials(); showOrigin(); });
 }
 
 /* Wall view: one block is B px, the camera uses the default 70 degree field of view */
 const B = 128, look = { yaw: 0, pitch: 0 };
 const DEPTH = 26;
 const WALLS = { oak: ['oak_planks', '#a2824e'], brick: ['stone_bricks', '#7a7a7a'], white: ['white_concrete', '#cfd5d6'] };
-function surface(el, tile, w, h, transform) {
+// shade: the game's brightness for that direction: up 1, south 0.8, sides 0.6, down 0.5.
+function surface(el, tile, w, h, shade, transform) {
   el.width = w * 16; el.height = h * 16;
-  const ctx = el.getContext('2d');
+  const ctx = el.getContext('2d'), lit = light($('light').value).wall.map(v => Math.round(v * shade * 255));
   ctx.fillStyle = ctx.createPattern(tile, 'repeat');
+  ctx.fillRect(0, 0, el.width, el.height);
+  ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = `rgb(${lit})`;
   ctx.fillRect(0, 0, el.width, el.height);
   Object.assign(el.style, { width: w * B + 'px', height: h * B + 'px', transform });
 }
@@ -122,26 +127,38 @@ function drawRoom() {
   const x = -w * B / 2, top = -(h - 1 - rows / 2) * B; // one block above the floor
   const wood = face('spruce_planks', 'top', '#725430'), birch = face('birch_planks', 'top', '#c0af79');
   const [id, hex] = WALLS[$('wallType').value];
-  surface($('wallface'), face(id, 'side', hex), w, h, `translate3d(${x}px, ${top}px, 0)`);
-  surface($('floor'), wood, w, d, `translate3d(${x}px, ${top + h * B}px, 0) rotateX(-90deg) scaleY(-1)`);
-  surface($('ceiling'), wood, w, d, `translate3d(${x}px, ${top}px, 0) rotateX(-90deg) scaleY(-1)`);
-  Object.assign($('map').style, { width: cols * B + 'px', height: rows * B + 'px', transform: `translate3d(${-cols * B / 2}px, ${-rows * B / 2}px, ${B / 16}px)` });
+  surface($('wallface'), face(id, 'side', hex), w, h, 0.8, `translate3d(${x}px, ${top}px, 0)`);
+  surface($('floor'), wood, w, d, 1, `translate3d(${x}px, ${top + h * B}px, 0) rotateX(-90deg) scaleY(-1)`);
+  surface($('ceiling'), wood, w, d, 0.5, `translate3d(${x}px, ${top}px, 0) rotateX(-90deg) scaleY(-1)`);
   RIM.forEach((el, i) => {
     const [long, off] = i % 2 ? [rows, cols] : [cols, rows];
-    surface(el, birch, long, 1 / 16, `rotateZ(${i * 90}deg) translate3d(${-long * B / 2}px, ${-off * B / 2}px, 0) rotateX(-90deg) scaleY(-1)`);
+    surface(el, birch, long, 1 / 16, [1, 0.6, 0.5, 0.6][i], `rotateZ(${i * 90}deg) translate3d(${-long * B / 2}px, ${-off * B / 2}px, 0) rotateX(-90deg) scaleY(-1)`);
   });
 }
 function drawCamera() {
-  const h = $('room').clientHeight || 600, P = h / 2 / Math.tan(35 * Math.PI / 180), dist = +$('distance').value;
-  $('room').style.perspective = P + 'px';
+  const room = $('room'), P = (room.clientHeight || 600) / 2 / Math.tan(35 * Math.PI / 180), dist = +$('distance').value;
+  room.style.perspective = P + 'px';
   $('world').style.transform = `translateZ(${P - dist * B}px) rotateX(${look.pitch}deg) rotateY(${look.yaw}deg)`;
-  const light = +$('light').value;
-  // The game shades faces by direction: up 1, south 0.8, sides 0.6, down 0.5.
-  for (const [id, f] of [['wallface', 0.8], ['floor', 1], ['ceiling', 0.5]]) $(id).style.filter = `brightness(${light * f})`;
-  RIM.forEach((el, i) => { el.style.filter = `brightness(${light * [1, 0.6, 0.5, 0.6][i]})`; });
-  $('map').style.filter = `brightness(${$('glow').checked ? 1 : light})`;
   $('distOut').textContent = dist + '블록';
+  if (!state.result) return;
+  const c = $('map'), dpr = devicePixelRatio || 1, w = c.width = Math.round(room.clientWidth * dpr), h = c.height = Math.round(room.clientHeight * dpr);
+  if (!w || !h) return;
+  const ctx = c.getContext('2d'), img = ctx.createImageData(w, h);
+  // The map floats a hair above the frame, 1.01/128 of a block, as in the game.
+  project(new Uint32Array(img.data.buffer), { w, h, focal: P * dpr }, mapPixels(), { ...dim, z: 1 / 16 + 1.01 / 128 }, { eye: dist, ...look });
+  ctx.putImageData(img, 0, 0);
 }
+/** The hung picture under the chosen light, one 32-bit value per pixel. */
+let lit = {};
+function mapPixels() {
+  const from = $('original').checked ? state.result.src : state.result.small, key = $('light').value + $('glow').checked;
+  if (lit.from === from && lit.key === key) return lit;
+  const tint = light($('light').value, $('glow').checked).map, { width: w, height: h } = from;
+  const { data } = from.getContext('2d').getImageData(0, 0, w, h);
+  for (let i = 0; i < data.length; i += 4) for (let ch = 0; ch < 3; ch++) data[i + ch] = Math.round(data[i + ch] * tint[ch]);
+  return lit = { from, key, w, h, px: new Uint32Array(data.buffer) };
+}
+
 /** Block tops of the picture, each drawn d x d px. Small sizes are filtered down. */
 function blockTiles(d) {
   const { names, counts } = state.result, tiles = [];
@@ -153,16 +170,6 @@ function blockTiles(d) {
     tiles[i] = t;
   }
   return tiles;
-}
-function drawMap() {
-  const c = $('map'), r = state.result, mode = $('mapMode').value, { w, h } = dim;
-  const d = 2 ** Math.floor(Math.log2(Math.min(mode === 'block' ? 16 : 4, 4096 / Math.max(w, h))));
-  c.width = w * d; c.height = h * d;
-  const ctx = c.getContext('2d');
-  ctx.imageSmoothingEnabled = false;
-  if (mode !== 'block') return ctx.drawImage(mode === 'map' ? r.small : r.src, 0, 0, w * d, h * d);
-  const tiles = blockTiles(d);
-  for (let p = 0; p < w * h; p++) ctx.drawImage(tiles[r.color[p]], p % w * d, (p / w | 0) * d);
 }
 
 /* Built view: 2:1 dimetric, one pre-drawn sprite per block */
@@ -240,7 +247,7 @@ function drawPlan() {
   planGeom = { d, ox, oy, dpr };
   const ctx = c.getContext('2d'), faded = i => state.focus !== null && i !== state.focus;
   if (!$('texture').checked || d < 4) { // textures need at least 4 px per block
-    ctx.imageSmoothingEnabled = d < 2; ctx.imageSmoothingQuality = 'high';
+    ctx.imageSmoothingEnabled = d < 1; ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(state.focus === null ? state.result.small : focused(), ox, oy, W * d, H * d);
   } else {
     const tiles = blockTiles(d);
@@ -355,7 +362,7 @@ function showOrigin() {
   const o = mapOrigin(x, z), base = state.result?.base ?? 0, top = y - base + (state.result?.high ?? 1);
   $('origin').replaceChildren(
     Object.assign(document.createElement('b'), { textContent: `${o.x}, ${y - base}, ${o.z}` }),
-    `배치 기준에 X, Y, Z 순서로 넣으세요. 지도에 찍히는 곳은 X ${o.x}부터 ${o.x + dim.w - 1}, Z ${o.z + 1}부터 ${o.z + dim.h}까지예요.`
+    `배치 기준에 X, Y, Z 순서로 넣으세요. 지도에 찍히는 곳은 X ${o.x}부터 ${o.x + dim.w - 1}, Z ${o.z + 1}부터 ${o.z + dim.h}까지예요. 완성한 지도는 이 구역 밖에 거세요. 안에 걸면 그림 위에 초록색 액자 표식이 찍혀요.`
     + (dim.cols * dim.rows > 1 ? ' 넣은 좌표가 왼쪽 위 지도예요. 빈 지도는 칸마다 하나씩 그 안에서 펴세요.' : '')
     + (top > 320 ? ` 맨 위 높이(Y ${top - 1})가 건축 한계(Y 319)를 넘어요. 깔 높이를 낮추거나 평평하게 바꾸세요.` : ''));
 }
@@ -418,9 +425,9 @@ drag($('iso'), (x, y) => { const k = (devicePixelRatio || 1) / isoGeom.u; cam.x 
 const zoomIso = z => { cam.zoom = Math.max(1, Math.min(+$('isoZoom').max, z)); if (cam.zoom === 1) cam.x = cam.y = 0; $('isoZoom').value = cam.zoom; stop(); drawIso(); };
 $('iso').addEventListener('wheel', e => { e.preventDefault(); zoomIso(cam.zoom * Math.exp(-e.deltaY / 400)); }, { passive: false });
 $('isoZoom').oninput = () => zoomIso(+$('isoZoom').value);
-$('distance').oninput = $('light').onchange = $('glow').onchange = drawCamera;
+$('distance').oninput = $('glow').onchange = $('original').onchange = drawCamera;
+$('light').onchange = () => { drawRoom(); drawCamera(); };
 $('wallType').onchange = drawRoom;
-$('mapMode').onchange = drawMap;
 $('play').onclick = play;
 $('rows').oninput = () => { stop(); drawIso(); };
 $('planZoom').oninput = () => zoomPlan(+$('planZoom').value);
@@ -445,5 +452,5 @@ $('copyList').onclick = async () => {
 drawRoom();
 applyPreset();
 load('samples/cat.svg');
-loadTextures().then(() => { drawRoom(); if (state.result) { drawMap(); drawView(); listMaterials(); } })
+loadTextures().then(() => { drawRoom(); if (state.result) { drawView(); listMaterials(); } })
   .catch(() => { $('texNote').hidden = false; });

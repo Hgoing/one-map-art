@@ -8,7 +8,7 @@
 <link rel="icon" href="samples/cat.svg">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@2/dist/galmuri.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <main class="stage">
@@ -25,15 +25,15 @@
         <canvas class="face" id="floor"></canvas>
         <canvas class="face" id="ceiling"></canvas>
         <canvas class="face rim"></canvas><canvas class="face rim"></canvas><canvas class="face rim"></canvas><canvas class="face rim"></canvas>
-        <canvas id="map" width="512" height="512" role="img" aria-label="액자에 걸린 맵 아트 미리보기"></canvas>
       </div>
+      <canvas id="map" role="img" aria-label="액자에 걸린 맵 아트 미리보기"></canvas>
     </div>
     <div class="controls">
       <label>거리 <output id="distOut"></output><input type="range" id="distance" min="1" max="24" step="0.5" value="2"></label>
       <label>벽 <select id="wallType"><option value="oak">참나무 판자</option><option value="brick">석재 벽돌</option><option value="white">하얀색 콘크리트</option></select></label>
-      <label>조명 <select id="light"><option value="1">낮</option><option value="0.72">횃불</option><option value="0.3">밤</option></select></label>
+      <label>조명 <select id="light"><option value="day">낮</option><option value="torch">횃불 옆</option><option value="night">밤 야외</option></select></label>
       <label class="check"><input type="checkbox" id="glow"> 발광 액자</label>
-      <label>그림 <select id="mapMode"><option value="map">지도에 찍힌 색</option><option value="block">블록 무늬</option><option value="original">원본</option></select></label>
+      <label class="check"><input type="checkbox" id="original"> 원본 그림과 비교</label>
     </div>
   </section>
 
@@ -50,7 +50,7 @@
     <canvas id="planCanvas" role="img" aria-label="지도에 찍히는 색으로 그린 맵 아트 도안"></canvas>
     <div class="controls">
       <label>확대<input type="range" id="planZoom" min="1" max="12" step="0.1" value="1"></label>
-      <label class="check"><input type="checkbox" id="grid" checked> 격자</label>
+      <label class="check"><input type="checkbox" id="grid"> 격자</label>
       <label class="check"><input type="checkbox" id="texture"> 블록 무늬</label>
       <span id="hover" aria-live="off">휠로 확대하고 끌어서 옮겨요. 마우스를 올리면 블록 이름이 나와요.</span>
     </div>
@@ -132,6 +132,6 @@
   <p class="note error" id="texNote" role="status" hidden>게임 텍스처를 받지 못해 지도 색으로 보여 드려요. 인터넷 연결을 확인하고 새로고침해 주세요.</p>
   <footer class="note">Mojang·Microsoft와 관계없는 팬 도구예요. 지도 색은 Java 에디션 26.3 기준이고, 블록 텍스처는 Mojang 서버에서 바로 받아 와요.</footer>
 </aside>
-<script type="module" src="app.js?v=4"></script>
+<script type="module" src="app.js?v=5"></script>
 </body>
 </html>
