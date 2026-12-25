@@ -3,22 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>한 장 맵아트</title>
-<meta name="description" content="야생에서 구하기 쉬운 블록으로 지도 한 장짜리 맵 아트 도안을 만들고 미리 걸어 보세요.">
+<title>맵아트 도안</title>
+<meta name="description" content="야생에서 구하기 쉬운 블록으로 맵 아트 도안을 만들고 미리 걸어 보세요. 지도 한 장으로도 또렷해요.">
 <link rel="icon" href="samples/cat.svg">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@2/dist/galmuri.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <main class="stage">
   <div class="views" role="tablist" aria-label="보기">
-    <button role="tab" id="tab-wall" aria-controls="wall" aria-selected="true">벽에 걸기</button>
+    <button role="tab" id="tab-plan" aria-controls="plan" aria-selected="true">도안</button>
     <button role="tab" id="tab-site" aria-controls="site" aria-selected="false" tabindex="-1">깔린 모습</button>
-    <button role="tab" id="tab-plan" aria-controls="plan" aria-selected="false" tabindex="-1">블록 도안</button>
+    <button role="tab" id="tab-wall" aria-controls="wall" aria-selected="false" tabindex="-1">벽에 걸기</button>
   </div>
 
-  <section id="wall" role="tabpanel" aria-labelledby="tab-wall">
+  <section id="wall" role="tabpanel" aria-labelledby="tab-wall" hidden>
     <div class="room" id="room">
       <div class="world" id="world">
         <canvas class="face" id="wallface"></canvas>
@@ -29,11 +29,11 @@
       </div>
     </div>
     <div class="controls">
-      <label>거리 <output id="distOut"></output><input type="range" id="distance" min="1" max="12" step="0.5" value="2"></label>
+      <label>거리 <output id="distOut"></output><input type="range" id="distance" min="1" max="24" step="0.5" value="2"></label>
       <label>벽 <select id="wallType"><option value="oak">참나무 판자</option><option value="brick">석재 벽돌</option><option value="white">하얀색 콘크리트</option></select></label>
       <label>조명 <select id="light"><option value="1">낮</option><option value="0.72">횃불</option><option value="0.3">밤</option></select></label>
       <label class="check"><input type="checkbox" id="glow"> 발광 액자</label>
-      <button id="compare" aria-pressed="false">원본과 비교</button>
+      <label>그림 <select id="mapMode"><option value="map">지도에 찍힌 색</option><option value="block">블록 무늬</option><option value="original">원본</option></select></label>
     </div>
   </section>
 
@@ -46,22 +46,28 @@
     </div>
   </section>
 
-  <section id="plan" role="tabpanel" aria-labelledby="tab-plan" hidden>
-    <div class="scroll" id="planScroll"><canvas id="planCanvas" role="img" aria-label="블록 도안"></canvas></div>
+  <section id="plan" role="tabpanel" aria-labelledby="tab-plan">
+    <canvas id="planCanvas" role="img" aria-label="지도에 찍히는 색으로 그린 맵 아트 도안"></canvas>
     <div class="controls">
-      <label>확대 <output id="zoomOut"></output><input type="range" id="planZoom" min="4" max="32" step="1" value="6"></label>
-      <span id="hover" aria-live="off">도안 위에 마우스를 올리면 블록 이름이 나와요.</span>
+      <label>확대<input type="range" id="planZoom" min="1" max="12" step="0.1" value="1"></label>
+      <label class="check"><input type="checkbox" id="grid" checked> 격자</label>
+      <label class="check"><input type="checkbox" id="texture"> 블록 무늬</label>
+      <span id="hover" aria-live="off">휠로 확대하고 끌어서 옮겨요. 마우스를 올리면 블록 이름이 나와요.</span>
     </div>
   </section>
 </main>
 
 <aside class="rail">
-  <header><h1>한 장 맵아트</h1><p>야생에서 구하기 쉬운 블록으로, 지도 한 장에 담아요.</p></header>
+  <header><h1>맵아트 도안</h1><p>야생에서 구하기 쉬운 블록으로 만들어요. 지도 한 장으로도 또렷해요.</p></header>
 
   <section>
     <h2>그림</h2>
-    <div class="crop"><canvas id="crop" width="344" height="344" tabindex="0" role="img" aria-label="지도에 담을 부분. 끌어서 옮기고 화살표 키로도 옮길 수 있어요."></canvas></div>
-    <label>크기<input type="range" id="zoom" min="0" max="100" value="0"></label>
+    <div class="row size">
+      <label class="check">가로 <select id="cols"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select>장</label>
+      <label class="check">세로 <select id="mapRows"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select>장</label>
+    </div>
+    <div class="crop"><canvas id="crop" width="688" height="688" tabindex="0" role="img" aria-label="지도에 담을 부분. 끌어서 옮기고 화살표 키로도 옮길 수 있어요."></canvas></div>
+    <label>크기<input type="range" id="zoom" min="0" max="100" step="any" value="0"></label>
     <div class="row">
       <label class="button primary">그림 고르기<input type="file" id="file" accept="image/*"></label>
       <button data-sample="cat">고양이 예시</button><button data-sample="lake">호수 예시</button>
@@ -126,6 +132,6 @@
   <p class="note error" id="texNote" role="status" hidden>게임 텍스처를 받지 못해 지도 색으로 보여 드려요. 인터넷 연결을 확인하고 새로고침해 주세요.</p>
   <footer class="note">Mojang·Microsoft와 관계없는 팬 도구예요. 지도 색은 Java 에디션 26.3 기준이고, 블록 텍스처는 Mojang 서버에서 바로 받아 와요.</footer>
 </aside>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=4"></script>
 </body>
 </html>

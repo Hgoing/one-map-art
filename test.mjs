@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { COLORS, shade } from './lib/palette.js';
-import { N, convert, heights, mapOrigin } from './lib/convert.js';
+import { MAP as N, convert, heights, mapOrigin } from './lib/convert.js';
 import { build, structureNbt, FILLER } from './lib/schematic.js';
 
 const opts = { stairs: false, maxColors: 99, dither: 0, despeckle: 0, lines: 0, sharpen: 0, saturation: 1, contrast: 1, brightness: 0 };
@@ -9,12 +9,12 @@ const square = f => { const a = new Uint8ClampedArray(N * N * 4); for (let i = 0
 
 // Every palette color maps to itself on a stairs build (no range scaling there).
 for (const [i, c] of COLORS.entries()) {
-  const r = convert(square(() => c.rgb), 1, COLORS, { ...opts, stairs: true });
+  const r = convert(square(() => c.rgb), 1, N, N, COLORS, { ...opts, stairs: true });
   assert.deepEqual(shade(COLORS[r.color[0]].rgb, r.tone[0]), c.rgb, c.key);
 }
 
 // Heights reproduce every tone and stay as low as possible.
-const tone = Uint8Array.from({ length: N * N }, () => Math.random() * 3 | 0), H = heights(tone);
+const tone = Uint8Array.from({ length: N * N }, () => Math.random() * 3 | 0), H = heights(tone, N, N);
 for (let x = 0; x < N; x++) {
   let min = 255;
   for (let z = 1; z <= N; z++) {
@@ -23,28 +23,39 @@ for (let x = 0; x < N; x++) {
   }
   assert.equal(min, 0);
 }
-assert.equal(Math.max(...heights(new Uint8Array(N * N).fill(2))), 128);
+assert.equal(Math.max(...heights(new Uint8Array(N * N).fill(2), N, N)), 128);
 
 // A lone low-contrast speck merges; a high-contrast one stays.
-const speck = c => convert(square((x, y) => x === 9 && y === 9 ? c : [112, 112, 112]), 1, COLORS, { ...opts, stairs: true, despeckle: 2 });
+const speck = c => convert(square((x, y) => x === 9 && y === 9 ? c : [112, 112, 112]), 1, N, N, COLORS, { ...opts, stairs: true, despeckle: 2 });
 assert.equal(new Set(speck([100, 100, 100]).color).size, 1);
 assert.equal(new Set(speck([255, 255, 255]).color).size, 2);
 
 // The color limit holds.
-const many = convert(square((x, y) => [x * 2, y * 2, 128]), 1, COLORS, { ...opts, maxColors: 6 });
+const many = convert(square((x, y) => [x * 2, y * 2, 128]), 1, N, N, COLORS, { ...opts, maxColors: 6 });
 assert.ok(new Set(many.color).size <= 6);
 
 // A few off-color pixels do not add a block to the shopping list.
-const stray = convert(square((x, y) => y === 5 && x < 6 ? [120, 80, 60] : [112, 112, 112]), 1, COLORS, { ...opts, stairs: true });
+const stray = convert(square((x, y) => y === 5 && x < 6 ? [120, 80, 60] : [112, 112, 112]), 1, N, N, COLORS, { ...opts, stairs: true });
 assert.ok(new Set(stray.color).size <= 2);
 
 // Structure: carpets get a floor, helper row is present, size fits.
 const flat = new Uint8Array(N * N).fill(1);
-const b = build(Array(N * N).fill('red_carpet'), flat);
+const b = build(Array(N * N).fill('red_carpet'), heights(flat, N, N), N, N);
 assert.deepEqual(b.size, [128, 2, 129]);
 assert.equal(b.blocks.length, N * N * 2 + N);
 assert.equal(b.blocks.filter(q => q[2] === 0 && q[3] === FILLER).length, N);
 assert.equal(structureNbt(b)[0], 10);
+
+// Several maps in a row: a 3x2 picture keeps its layout, and tall climbs do not overflow.
+{
+  const w = 3 * N, h = 2 * N, px = new Uint8ClampedArray(w * h * 4), at = (x, y) => (x / N | 0) + 3 * (y / N | 0);
+  const six = COLORS.slice(0, 6);
+  for (let p = 0; p < w * h; p++) px.set([...six[at(p % w, p / w | 0)].rgb, 255], p * 4);
+  const r = convert(px, 1, w, h, six, { ...opts, stairs: true });
+  for (const p of [0, N, 2 * N, w * N, w * N + N, w * h - 1]) assert.equal(r.color[p], at(p % w, p / w | 0));
+  const s = build(Array(w * h).fill('stone'), heights(new Uint8Array(w * h).fill(2), w, h), w, h);
+  assert.deepEqual(s.size, [384, 257, 257]);
+}
 
 assert.deepEqual(mapOrigin(300, 500), { x: 192, z: 447 });
 assert.deepEqual(mapOrigin(-64, -65), { x: -64, z: -193 });

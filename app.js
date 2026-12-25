@@ -1,6 +1,6 @@
 import { COLORS, shade } from './lib/palette.js';
-import { N, convert, mapOrigin } from './lib/convert.js';
-import { build, structureNbt, gzip, FILLER } from './lib/schematic.js';
+import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=4';
+import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=4';
 import { loadTextures, face } from './lib/textures.js';
 
 const $ = id => document.getElementById(id);
@@ -10,10 +10,10 @@ const PRESETS = {
   pixel: { maxColors: 16, lines: 0, sharpen: 0, dither: 0, despeckle: 0, saturation: 1, contrast: 1, brightness: 0 },
 };
 const KNOBS = Object.keys(PRESETS.art);
-const K = 4; // source samples per map pixel, per axis
 const FILLER_HEX = '#707070';
+const dim = { cols: 1, rows: 1, w: MAP, h: MAP }; // maps, then blocks
 
-const state = { img: null, cx: 0.5, cy: 0.5, removed: new Set(), choice: {}, focus: null, result: null, showOriginal: false };
+const state = { img: null, cx: 0.5, cy: 0.5, removed: new Set(), choice: {}, focus: null, result: null };
 const radio = name => document.querySelector(`input[name=${name}]:checked`).value;
 const canvas = (w, h = w) => Object.assign(document.createElement('canvas'), { width: w, height: h });
 const hexOf = i => '#' + COLORS[i].hex;
@@ -28,27 +28,37 @@ async function load(src, revoke) {
   try { await img.decode(); } catch { say('message', '이 파일은 그림으로 열 수 없어요. PNG나 JPG로 바꿔서 다시 골라 주세요.', true); return false; }
   finally { if (revoke) URL.revokeObjectURL(src); }
   Object.assign(state, { img, cx: 0.5, cy: 0.5 });
-  const w = img.naturalWidth, h = img.naturalHeight;
-  $('zoom').value = 100 * Math.log(Math.max(w, h) / Math.min(w, h)) / Math.log(8); // start with the square filled
-  say('message', '끌어서 자리를 맞추세요. 얼굴처럼 중요한 부분만 크게 담으면 한 장에서도 또렷해요.');
+  fillCrop();
+  say('message', '끌어서 자리를 맞추세요. 한 장으로 만들 땐 얼굴처럼 중요한 부분만 크게 담으면 또렷해요.');
   refresh();
   return true;
 }
 const loadFile = f => f && load(URL.createObjectURL(f), true).then(ok => { if (ok) $('name').value = f.name.replace(/\.[^.]*$/, '').slice(0, 40) || '맵아트'; });
 
-function drawCrop(ctx, size, smooth) {
-  const { img, cx, cy } = state, w = img.naturalWidth, h = img.naturalHeight;
-  const s = size / Math.max(w, h) * 8 ** ($('zoom').value / 100);
+// Zoom 0 shows the whole picture; each step up to 100 enlarges it, 8 times at most.
+const fits = () => [dim.w / state.img.naturalWidth, dim.h / state.img.naturalHeight];
+const scale = () => Math.min(...fits()) * 8 ** ($('zoom').value / 100); // blocks per source pixel
+function fillCrop() { const f = fits(); $('zoom').value = 100 * Math.log(Math.max(...f) / Math.min(...f) * 1.0001) / Math.log(8); }
+function drawCrop(ctx, k, smooth) { // k: canvas pixels per block
+  const { img, cx, cy } = state, w = img.naturalWidth * scale() * k, h = img.naturalHeight * scale() * k;
   ctx.fillStyle = $('bg').value;
-  ctx.fillRect(0, 0, size, size);
+  ctx.fillRect(0, 0, dim.w * k, dim.h * k);
   ctx.imageSmoothingEnabled = smooth;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, size / 2 - cx * w * s, size / 2 - cy * h * s, w * s, h * s);
+  ctx.drawImage(img, dim.w * k / 2 - cx * w, dim.h * k / 2 - cy * h, w, h);
 }
-function pan(dx, dy) { // in crop widths
-  const { naturalWidth: w, naturalHeight: h } = state.img, z = 8 ** ($('zoom').value / 100), m = Math.max(w, h);
-  state.cx = Math.min(1, Math.max(0, state.cx - dx * m / w / z));
-  state.cy = Math.min(1, Math.max(0, state.cy - dy * m / h / z));
+function showCrop(smooth) {
+  const c = $('crop'), k = 688 / Math.max(dim.w, dim.h);
+  c.width = dim.w * k; c.height = dim.h * k;
+  const ctx = c.getContext('2d');
+  drawCrop(ctx, k, smooth);
+  ctx.fillStyle = '#ffffffb0';
+  for (let i = 1; i < dim.cols; i++) ctx.fillRect(i * MAP * k - 1, 0, 2, c.height);
+  for (let i = 1; i < dim.rows; i++) ctx.fillRect(0, i * MAP * k - 1, c.width, 2);
+}
+function pan(dx, dy) { // in blocks
+  state.cx = Math.min(1, Math.max(0, state.cx - dx / scale() / state.img.naturalWidth));
+  state.cy = Math.min(1, Math.max(0, state.cy - dy / scale() / state.img.naturalHeight));
   refresh();
 }
 
@@ -61,23 +71,31 @@ const blockOf = i => {
 };
 
 function compute() {
-  const cropCtx = $('crop').getContext('2d');
-  drawCrop(cropCtx, 344, radio('preset') !== 'pixel');
-  const src = canvas(N * K), ctx = src.getContext('2d', { willReadFrequently: true });
-  drawCrop(ctx, N * K, radio('preset') !== 'pixel');
+  const { w, h } = dim, smooth = radio('preset') !== 'pixel';
+  showCrop(smooth);
+  const k = Math.max(1, Math.min(4, Math.floor(Math.sqrt(2 ** 22 / (w * h))))); // source samples per block, per axis
+  const src = canvas(w * k, h * k), ctx = src.getContext('2d', { willReadFrequently: true });
+  drawCrop(ctx, k, smooth);
   const pool = COLORS.map((c, i) => ({ ...c, i })).filter(c => c.tier <= +radio('tier') && !state.removed.has(c.key));
-  const opts = Object.fromEntries(KNOBS.map(k => [k, +$(k).value]));
-  const r = convert(ctx.getImageData(0, 0, N * K, N * K).data, K, pool, { ...opts, stairs: radio('style') === 'stairs' });
-  const color = r.color.map(c => pool[c].i);
-  const names = COLORS.map((_, i) => blockOf(i));
-  const built = build(Array.from(color, c => names[c].id), r.tone);
-  const counts = new Map();
-  for (const c of color) counts.set(c, (counts.get(c) ?? 0) + 1);
-  const small = canvas(N), sctx = small.getContext('2d'), out = sctx.createImageData(N, N);
-  for (let p = 0; p < N * N; p++) out.data.set([...shade(COLORS[color[p]].rgb, r.tone[p]), 255], p * 4);
-  sctx.putImageData(out, 0, 0);
+  const opts = Object.fromEntries(KNOBS.map(o => [o, +$(o).value]));
+  const { color, tone } = convert(ctx.getImageData(0, 0, w * k, h * k).data, k, w, h, pool, { ...opts, stairs: radio('style') === 'stairs' });
+  for (let p = 0; p < color.length; p++) color[p] = pool[color[p]].i;
+  const names = COLORS.map((_, i) => blockOf(i)), tally = new Uint32Array(COLORS.length);
+  for (const c of color) tally[c]++;
+  const counts = new Map([...tally].map((n, i) => [i, n]).filter(([, n]) => n));
+  const floor = [...counts].reduce((s, [i, n]) => s + (needsFloor(names[i].id) ? n : 0), 0);
+  const H = heights(tone, w, h), base = floor ? 1 : 0;
+  const shades = COLORS.map(c => [0, 1, 2].map(t => shade(c.rgb, t)));
+  const small = paint(p => shades[color[p]][tone[p]]);
   if (state.focus !== null && !counts.has(state.focus)) state.focus = null;
-  state.result = { color, tone: r.tone, built, names, counts, small, src, filler: built.blocks.length - N * N, poolSize: pool.length };
+  state.result = { color, H, base, high: H.reduce((m, v) => Math.max(m, v), 0) + base + 1, names, counts, small, src, filler: w + floor, poolSize: pool.length };
+}
+/** One pixel per block. */
+function paint(rgbAt) {
+  const c = canvas(dim.w, dim.h), ctx = c.getContext('2d'), d = ctx.createImageData(dim.w, dim.h);
+  for (let p = 0, o = 0; p < dim.w * dim.h; p++) { const v = rgbAt(p); d.data[o++] = v[0]; d.data[o++] = v[1]; d.data[o++] = v[2]; d.data[o++] = 255; }
+  ctx.putImageData(d, 0, 0);
+  return c;
 }
 
 let queued = 0;
@@ -88,7 +106,7 @@ function refresh() {
 
 /* Wall view: one block is B px, the camera uses the default 70 degree field of view */
 const B = 128, look = { yaw: 0, pitch: 0 };
-const ROOM = { w: 33, h: 4, d: 14, mapRow: 2.5 };
+const DEPTH = 26;
 const WALLS = { oak: ['oak_planks', '#a2824e'], brick: ['stone_bricks', '#7a7a7a'], white: ['white_concrete', '#cfd5d6'] };
 function surface(el, tile, w, h, transform) {
   el.width = w * 16; el.height = h * 16;
@@ -100,17 +118,17 @@ function surface(el, tile, w, h, transform) {
 // The frame of a hung map: a one-pixel-deep birch rim whose front the map covers.
 const RIM = [...document.querySelectorAll('.rim')];
 function drawRoom() {
-  const { w, h, d, mapRow } = ROOM, x = -w * B / 2, top = -mapRow * B, half = B / 2;
+  const { cols, rows } = dim, w = 32 + cols % 2, h = Math.max(4, rows + 2), d = DEPTH; // the picture sits on whole blocks
+  const x = -w * B / 2, top = -(h - 1 - rows / 2) * B; // one block above the floor
   const wood = face('spruce_planks', 'top', '#725430'), birch = face('birch_planks', 'top', '#c0af79');
   const [id, hex] = WALLS[$('wallType').value];
   surface($('wallface'), face(id, 'side', hex), w, h, `translate3d(${x}px, ${top}px, 0)`);
   surface($('floor'), wood, w, d, `translate3d(${x}px, ${top + h * B}px, 0) rotateX(-90deg) scaleY(-1)`);
   surface($('ceiling'), wood, w, d, `translate3d(${x}px, ${top}px, 0) rotateX(-90deg) scaleY(-1)`);
-  Object.assign($('map').style, { width: B + 'px', height: B + 'px', transform: `translate3d(${-half}px, ${-half}px, ${B / 16}px)` });
+  Object.assign($('map').style, { width: cols * B + 'px', height: rows * B + 'px', transform: `translate3d(${-cols * B / 2}px, ${-rows * B / 2}px, ${B / 16}px)` });
   RIM.forEach((el, i) => {
-    surface(el, birch, 1, 1, `rotateZ(${i * 90}deg) translate3d(${-half}px, ${-half}px, 0) rotateX(-90deg) scaleY(-1)`);
-    el.height = 1; el.style.height = B / 16 + 'px';
-    el.getContext('2d').drawImage(birch, 0, 0);
+    const [long, off] = i % 2 ? [rows, cols] : [cols, rows];
+    surface(el, birch, long, 1 / 16, `rotateZ(${i * 90}deg) translate3d(${-long * B / 2}px, ${-off * B / 2}px, 0) rotateX(-90deg) scaleY(-1)`);
   });
 }
 function drawCamera() {
@@ -124,10 +142,27 @@ function drawCamera() {
   $('map').style.filter = `brightness(${$('glow').checked ? 1 : light})`;
   $('distOut').textContent = dist + '블록';
 }
+/** Block tops of the picture, each drawn d x d px. Small sizes are filtered down. */
+function blockTiles(d) {
+  const { names, counts } = state.result, tiles = [];
+  for (const i of counts.keys()) {
+    const t = canvas(d), c = t.getContext('2d');
+    c.fillStyle = '#20301a'; c.fillRect(0, 0, d, d); // shows through leaves
+    c.imageSmoothingEnabled = d < 16; c.imageSmoothingQuality = 'high';
+    c.drawImage(face(names[i].id, 'top', hexOf(i)), 0, 0, d, d);
+    tiles[i] = t;
+  }
+  return tiles;
+}
 function drawMap() {
-  const ctx = $('map').getContext('2d'), r = state.result;
+  const c = $('map'), r = state.result, mode = $('mapMode').value, { w, h } = dim;
+  const d = 2 ** Math.floor(Math.log2(Math.min(mode === 'block' ? 16 : 4, 4096 / Math.max(w, h))));
+  c.width = w * d; c.height = h * d;
+  const ctx = c.getContext('2d');
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(state.showOriginal ? r.src : r.small, 0, 0, 512, 512);
+  if (mode !== 'block') return ctx.drawImage(mode === 'map' ? r.small : r.src, 0, 0, w * d, h * d);
+  const tiles = blockTiles(d);
+  for (let p = 0; p < w * h; p++) ctx.drawImage(tiles[r.color[p]], p % w * d, (p / w | 0) * d);
 }
 
 /* Built view: 2:1 dimetric, one pre-drawn sprite per block */
@@ -150,74 +185,106 @@ function sprite(id, hex, u) {
   return { c, w: 2 * u, h: c.height * u / s, up: u * RISE * tall };
 }
 function isoRows(from, to) {
-  const { ctx, u, ox, oy, w, h, get } = isoGeom, { built, color, names } = state.result, { H, base } = built;
+  const { ctx, u, n, ox, oy, w, h, get } = isoGeom, { color, names, H, base } = state.result;
   const put = (id, hex, x, y, z) => {
-    const s = get(id, hex), X = ox + (x - z - 1) * u, Y = oy + (x + z) * u / 2 - y * u * RISE - s.up;
+    const s = get(id, hex), X = ox + (x - z - n) * u, Y = oy + (x + z) * u / 2 - y * u * RISE - s.up;
     if (X < w && Y < h && X + s.w > 0 && Y + s.h > 0) ctx.drawImage(s.c, X, Y, s.w + 0.5, s.h + 0.5); // overlap hides seams
   };
-  for (let z = from; z < to; z++) for (let x = 0; x < N; x++) {
-    const i = z ? color[(z - 1) * N + x] : -1, id = z ? names[i].id : FILLER, y = H[z * N + x] + base;
-    if (id.endsWith('_carpet')) put(FILLER, FILLER_HEX, x, y - 1, z);
+  for (let z = Math.ceil(from / n) * n; z < to; z += n) for (let x = 0; x < dim.w; x += n) {
+    const i = z ? color[(z - 1) * dim.w + x] : -1, id = z ? names[i].id : FILLER, y = H[z * dim.w + x] + base;
+    if (needsFloor(id)) put(FILLER, FILLER_HEX, x, y - 1, z);
     put(id, z ? hexOf(i) : FILLER_HEX, x, y, z);
   }
 }
+const rowLabel = n => { $('rowOut').textContent = `${n}/${dim.h + 1}줄`; };
 function drawIso() {
-  const c = $('iso'), dpr = devicePixelRatio || 1, high = state.result.built.size[1] * RISE;
+  const c = $('iso'), dpr = devicePixelRatio || 1, high = state.result.high * RISE, { w, h } = dim;
   c.width = c.clientWidth * dpr; c.height = c.clientHeight * dpr;
-  const u = Math.min(c.width / 270, (c.height - 90 * dpr) / (132 + high)) * cam.zoom, sprites = new Map();
+  const u = Math.min(c.width / (w + h + 14), (c.height - 90 * dpr) / ((w + h) / 2 + 4 + high)) * cam.zoom, sprites = new Map();
+  const n = Math.max(1, Math.ceil(1.2 / u)); // when blocks are tiny on screen, one sprite stands for n x n of them
   isoGeom = {
-    ctx: c.getContext('2d'), u, w: c.width, h: c.height,
-    ox: c.width / 2 + cam.x * u, oy: 35 * dpr + c.height / 2 - (64 - high / 2 + cam.y) * u,
-    get: (id, hex) => sprites.get(id) ?? sprites.set(id, sprite(id, hex, u)).get(id),
+    ctx: c.getContext('2d'), u, n, w: c.width, h: c.height,
+    ox: c.width / 2 + ((h - w) / 2 + cam.x) * u, oy: 35 * dpr + c.height / 2 - ((w + h) / 4 - high / 2 + cam.y) * u,
+    get: (id, hex) => sprites.get(id) ?? sprites.set(id, sprite(id, hex, u * n)).get(id),
   };
   isoGeom.ctx.imageSmoothingEnabled = u < 16;
-  const rows = +$('rows').value;
-  isoRows(0, rows);
-  $('rowOut').textContent = `${rows}/129줄`;
+  isoRows(0, +$('rows').value);
+  rowLabel($('rows').value);
 }
 let playing = 0;
 function stop() { cancelAnimationFrame(playing); playing = 0; $('play').textContent = '깔기 재생'; }
 function play() {
   if (playing) return stop();
+  const all = dim.h + 1;
   $('rows').value = 0; drawIso(); $('play').textContent = '멈추기';
   const t0 = performance.now(), step = now => {
-    const done = +$('rows').value, next = Math.min(129, Math.max(done, Math.floor((now - t0) / 45)));
-    isoRows(done, next); $('rows').value = next; $('rowOut').textContent = `${next}/129줄`;
-    if (next < 129) playing = requestAnimationFrame(step); else stop();
+    const done = +$('rows').value, next = Math.min(all, Math.max(done, Math.floor((now - t0) / 6000 * all)));
+    isoRows(done, next); $('rows').value = next; rowLabel(next);
+    if (next < all) playing = requestAnimationFrame(step); else stop();
   };
   playing = requestAnimationFrame(step);
 }
 
-/* Plan view */
+/* The picture as the map records it: one flat color per block. Textures are optional. x, y: block at the center */
+const plan = { zoom: 1, x: MAP / 2, y: MAP / 2 };
+let planGeom = null;
 function drawPlan() {
-  const z = +$('planZoom').value, c = $('planCanvas'), ctx = c.getContext('2d'), { names, color } = state.result;
-  c.width = c.height = N * z;
-  ctx.imageSmoothingEnabled = z < 16; ctx.imageSmoothingQuality = 'high';
-  ctx.fillStyle = '#20301a'; ctx.fillRect(0, 0, N * z, N * z); // shows through leaves
-  const tiles = new Map();
-  for (const i of new Set(color)) {
-    const t = canvas(z), tc = t.getContext('2d');
-    tc.imageSmoothingEnabled = z < 16; tc.imageSmoothingQuality = 'high';
-    tc.drawImage(face(names[i].id, 'top', hexOf(i)), 0, 0, z, z);
-    tiles.set(i, t);
-  }
-  for (let p = 0; p < N * N; p++) ctx.drawImage(tiles.get(color[p]), p % N * z, (p / N | 0) * z);
-  if (state.focus !== null) {
+  const c = $('planCanvas'), dpr = devicePixelRatio || 1, { color } = state.result, W = dim.w, H = dim.h, top = 68 * dpr, pad = 12 * dpr;
+  const w = c.width = Math.round(c.clientWidth * dpr), h = c.height = Math.round(c.clientHeight * dpr);
+  // Whole device pixels per block; from 16 up only multiples of 16, so texture pixels stay square.
+  const want = Math.min((w - 2 * pad) / W, (h - top - pad) / H) * plan.zoom;
+  const d = want < 4 ? want : want < 16 ? Math.floor(want) : Math.round(want / 16) * 16;
+  const hx = w / 2 / d, hy = (h - top - pad) / 2 / d, hold = (v, half, n) => half * 2 >= n ? n / 2 : Math.max(half, Math.min(n - half, v));
+  plan.x = hold(plan.x, hx, W); plan.y = hold(plan.y, hy, H);
+  const ox = Math.round(w / 2 - plan.x * d), oy = Math.round(top + (h - top - pad) / 2 - plan.y * d);
+  planGeom = { d, ox, oy, dpr };
+  const ctx = c.getContext('2d'), faded = i => state.focus !== null && i !== state.focus;
+  if (!$('texture').checked || d < 4) { // textures need at least 4 px per block
+    ctx.imageSmoothingEnabled = d < 2; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(state.focus === null ? state.result.small : focused(), ox, oy, W * d, H * d);
+  } else {
+    const tiles = blockTiles(d);
+    const x0 = Math.max(0, Math.floor(-ox / d)), x1 = Math.min(W, Math.ceil((w - ox) / d));
+    const y0 = Math.max(0, Math.floor(-oy / d)), y1 = Math.min(H, Math.ceil((h - oy) / d));
     ctx.fillStyle = '#14161fd9';
-    for (let p = 0; p < N * N; p++) if (color[p] !== state.focus) ctx.fillRect(p % N * z, (p / N | 0) * z, z, z);
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = color[y * W + x];
+      ctx.drawImage(tiles[i], ox + x * d, oy + y * d);
+      if (faded(i)) ctx.fillRect(ox + x * d, oy + y * d, d, d);
+    }
   }
-  for (let i = 0; i <= N; i++) {
-    if (i % 16 && z < 8) continue;
-    ctx.fillStyle = i % 16 ? '#0003' : '#fff9';
-    ctx.fillRect(i * z, 0, 1, N * z); ctx.fillRect(0, i * z, N * z, 1);
+  if (!$('grid').checked) return;
+  // Lines per block, per chunk, per map. The first two appear only when there is room.
+  for (const [every, style, thick] of [[1, '#0004', 1], [16, '#fff9', 1], [MAP, '#fff', 2 * dpr]]) {
+    if (every < MAP && every * d < 16 * dpr * (every > 1 ? 3 : 1)) continue;
+    ctx.fillStyle = style;
+    for (let i = 0; i <= W; i += every) ctx.fillRect(Math.round(ox + i * d - thick / 2), oy, thick, H * d);
+    for (let i = 0; i <= H; i += every) ctx.fillRect(ox, Math.round(oy + i * d - thick / 2), W * d, thick);
   }
-  $('zoomOut').textContent = `${z}배`;
+}
+function focused() {
+  const { small, color } = state.result, { data } = small.getContext('2d').getImageData(0, 0, dim.w, dim.h);
+  return paint(p => { const f = color[p] === state.focus ? 1 : 0.15; return [data[p * 4] * f, data[p * 4 + 1] * f, data[p * 4 + 2] * f]; });
+}
+function planCell(e) {
+  const { d, ox, oy, dpr } = planGeom;
+  return [(e.offsetX * dpr - ox) / d, (e.offsetY * dpr - oy) / d];
 }
 function hover(e) {
-  const z = +$('planZoom').value, x = e.offsetX / z | 0, y = e.offsetY / z | 0;
-  if (!state.result || x >= N || y >= N) return;
-  const { color, names, built } = state.result, h = built.H[(y + 1) * N + x];
-  $('hover').textContent = `${names[color[y * N + x]].name}, 왼쪽에서 ${x + 1}칸, 위에서 ${y + 1}칸${radio('style') === 'stairs' ? `, 높이 ${h}` : ''}`;
+  if (!planGeom) return;
+  const [x, y] = planCell(e).map(Math.floor);
+  if (x < 0 || y < 0 || x >= dim.w || y >= dim.h) return;
+  const { color, names, H } = state.result, h = H[(y + 1) * dim.w + x];
+  $('hover').textContent = `${names[color[y * dim.w + x]].name}, 왼쪽에서 ${x + 1}칸, 위에서 ${y + 1}칸${radio('style') === 'stairs' ? `, 높이 ${h}` : ''}`;
+}
+function zoomPlan(z, e) {
+  const at = e && planCell(e);
+  plan.zoom = Math.max(1, Math.min(+$('planZoom').max, z)); $('planZoom').value = plan.zoom;
+  drawPlan();
+  if (!at) return;
+  const now = planCell(e); // keep the block under the cursor in place
+  plan.x += at[0] - now[0]; plan.y += at[1] - now[1];
+  drawPlan();
 }
 
 const view = () => document.querySelector('[role=tab][aria-selected=true]').getAttribute('aria-controls');
@@ -234,9 +301,9 @@ function rowsOf() {
   return list;
 }
 function listMaterials() {
-  const { built, counts } = state.result, list = rowsOf();
+  const { high, counts } = state.result, list = rowsOf();
   const total = list.reduce((s, r) => s + r.n, 0);
-  $('summary').textContent = `블록 ${counts.size}종으로 그렸고, 도우미 줄까지 모두 ${fmt(total)}개예요. 높이는 ${built.size[1]}칸이에요.`;
+  $('summary').textContent = `블록 ${counts.size}종으로 그렸고, 도우미 줄까지 모두 ${fmt(total)}개예요. 높이는 ${high}칸이에요.`;
   $('materials').replaceChildren(...list.map(r => {
     const li = document.createElement('li'), c = r.i === null ? null : COLORS[r.i];
     const sw = Object.assign(document.createElement('button'), { className: 'swatch', title: '도안에서 이 블록만 보기' });
@@ -285,10 +352,12 @@ function download(blob, name) {
 function showOrigin() {
   const [x, y, z] = ['px', 'py', 'pz'].map(id => $(id).valueAsNumber);
   if (![x, y, z].every(Number.isFinite)) return $('origin').replaceChildren('맵 아트를 깔 곳의 좌표를 넣어 주세요.');
-  const o = mapOrigin(x, z), base = state.result?.built.base ?? 0;
+  const o = mapOrigin(x, z), base = state.result?.base ?? 0, top = y - base + (state.result?.high ?? 1);
   $('origin').replaceChildren(
     Object.assign(document.createElement('b'), { textContent: `${o.x}, ${y - base}, ${o.z}` }),
-    `배치 기준에 X, Y, Z 순서로 넣으세요. 지도에 찍히는 곳은 X ${o.x}부터 ${o.x + 127}, Z ${o.z + 1}부터 ${o.z + 128}까지예요.`);
+    `배치 기준에 X, Y, Z 순서로 넣으세요. 지도에 찍히는 곳은 X ${o.x}부터 ${o.x + dim.w - 1}, Z ${o.z + 1}부터 ${o.z + dim.h}까지예요.`
+    + (dim.cols * dim.rows > 1 ? ' 넣은 좌표가 왼쪽 위 지도예요. 빈 지도는 칸마다 하나씩 그 안에서 펴세요.' : '')
+    + (top > 320 ? ` 맨 위 높이(Y ${top - 1})가 건축 한계(Y 319)를 넘어요. 깔 높이를 낮추거나 평평하게 바꾸세요.` : ''));
 }
 
 /* Events */
@@ -323,31 +392,49 @@ for (const b of document.querySelectorAll('[data-sample]')) b.onclick = () => {
   document.querySelector(`input[name=preset][value=${b.dataset.sample === 'cat' ? 'art' : 'photo'}]`).checked = true;
   applyPreset(); load(`samples/${b.dataset.sample}.svg`); $('name').value = b.dataset.sample === 'cat' ? '고양이' : '호수';
 };
-drag($('crop'), (x, y) => { const w = $('crop').clientWidth; pan(x / w, y / w); });
-$('crop').onkeydown = e => { const m = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (m) { e.preventDefault(); pan(m[0] / N, m[1] / N); } };
+drag($('crop'), (x, y) => { const k = dim.w / $('crop').clientWidth; pan(x * k, y * k); });
+$('crop').onkeydown = e => { const m = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (m) { e.preventDefault(); pan(...m); } };
 $('crop').addEventListener('wheel', e => { e.preventDefault(); $('zoom').value = +$('zoom').value - e.deltaY / 12; refresh(); }, { passive: false });
 for (const id of ['zoom', 'bg', 'carpet', ...KNOBS]) $(id).oninput = () => { labelKnobs(); refresh(); };
 $('preset').onchange = applyPreset;
+$('cols').onchange = $('mapRows').onchange = () => {
+  const cols = +$('cols').value, rows = +$('mapRows').value, big = Math.max(cols, rows);
+  Object.assign(dim, { cols, rows, w: cols * MAP, h: rows * MAP });
+  Object.assign(plan, { zoom: 1, x: dim.w / 2, y: dim.h / 2 }); Object.assign(cam, { zoom: 1, x: 0, y: 0 });
+  $('planZoom').value = $('isoZoom').value = 1;
+  $('planZoom').max = 12 * big; $('isoZoom').max = 20 * big;
+  $('rows').max = dim.h + 1; // before the value, which the range input clamps to it
+  $('rows').value = dim.h + 1;
+  $('distance').value = Math.max(2, Math.ceil(Math.max(cols, rows * 1.3) * 1.1));
+  if (state.img) fillCrop();
+  drawRoom(); refresh();
+};
 $('tier').onchange = $('style').onchange = refresh;
 
 const clampLook = () => { look.yaw = Math.max(-55, Math.min(55, look.yaw)); look.pitch = Math.max(-25, Math.min(25, look.pitch)); };
 drag($('room'), (x, y) => { look.yaw += x / 5; look.pitch -= y / 5; clampLook(); drawCamera(); });
 $('room').addEventListener('wheel', e => { e.preventDefault(); $('distance').value = +$('distance').value + Math.sign(e.deltaY) * 0.5; drawCamera(); }, { passive: false });
 drag($('iso'), (x, y) => { const k = (devicePixelRatio || 1) / isoGeom.u; cam.x += x * k; cam.y -= y * k; stop(); drawIso(); });
-const zoomIso = z => { cam.zoom = Math.max(1, Math.min(20, z)); if (cam.zoom === 1) cam.x = cam.y = 0; $('isoZoom').value = cam.zoom; stop(); drawIso(); };
+const zoomIso = z => { cam.zoom = Math.max(1, Math.min(+$('isoZoom').max, z)); if (cam.zoom === 1) cam.x = cam.y = 0; $('isoZoom').value = cam.zoom; stop(); drawIso(); };
 $('iso').addEventListener('wheel', e => { e.preventDefault(); zoomIso(cam.zoom * Math.exp(-e.deltaY / 400)); }, { passive: false });
 $('isoZoom').oninput = () => zoomIso(+$('isoZoom').value);
 $('distance').oninput = $('light').onchange = $('glow').onchange = drawCamera;
 $('wallType').onchange = drawRoom;
-$('compare').onclick = () => { state.showOriginal = !state.showOriginal; $('compare').setAttribute('aria-pressed', state.showOriginal); drawMap(); };
+$('mapMode').onchange = drawMap;
 $('play').onclick = play;
 $('rows').oninput = () => { stop(); drawIso(); };
-$('planZoom').oninput = drawPlan;
-$('planCanvas').onpointermove = hover;
+$('planZoom').oninput = () => zoomPlan(+$('planZoom').value);
+$('grid').onchange = $('texture').onchange = drawPlan;
+$('planCanvas').addEventListener('pointermove', hover);
+drag($('planCanvas'), (x, y) => { const k = planGeom.dpr / planGeom.d; plan.x -= x * k; plan.y -= y * k; drawPlan(); });
+$('planCanvas').addEventListener('wheel', e => { e.preventDefault(); zoomPlan(plan.zoom * Math.exp(-e.deltaY / 400), e); }, { passive: false });
 for (const id of ['px', 'py', 'pz']) $(id).oninput = showOrigin;
 addEventListener('resize', drawView);
 
-$('saveNbt').onclick = async () => download(await gzip(structureNbt(state.result.built)), fileName() + '.nbt');
+$('saveNbt').onclick = async () => {
+  const { color, names, H } = state.result;
+  download(await gzip(structureNbt(build(Array.from(color, c => names[c].id), H, dim.w, dim.h))), fileName() + '.nbt');
+};
 $('savePng').onclick = () => state.result.small.toBlob(b => download(b, fileName() + '.png'));
 $('copyList').onclick = async () => {
   const text = rowsOf().map(r => `${r.name}: ${r.n}개${stacks(r.n) ? ` (${stacks(r.n)})` : ''}`).join('\n');
@@ -358,5 +445,5 @@ $('copyList').onclick = async () => {
 drawRoom();
 applyPreset();
 load('samples/cat.svg');
-loadTextures().then(() => { drawRoom(); if (state.result) { drawView(); listMaterials(); } })
+loadTextures().then(() => { drawRoom(); if (state.result) { drawMap(); drawView(); listMaterials(); } })
   .catch(() => { $('texNote').hidden = false; });
