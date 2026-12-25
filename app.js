@@ -1,9 +1,9 @@
 import { COLORS, shade } from './lib/palette.js';
-import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=5';
-import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=5';
+import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=6';
+import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=6';
 import { loadTextures, face } from './lib/textures.js';
-import { light } from './lib/light.js?v=5';
-import { project } from './lib/project.js?v=5';
+import { light } from './lib/light.js?v=6';
+import { project } from './lib/project.js?v=6';
 
 const $ = id => document.getElementById(id);
 const PRESETS = {
@@ -79,8 +79,12 @@ function compute() {
   const src = canvas(w * k, h * k), ctx = src.getContext('2d', { willReadFrequently: true });
   drawCrop(ctx, k, smooth);
   const pool = COLORS.map((c, i) => ({ ...c, i })).filter(c => c.tier <= +radio('tier') && !state.removed.has(c.key));
+  const stairs = radio('style') === 'stairs', cap = $('maxHeight').valueAsNumber;
+  $('capRow').hidden = !stairs;
+  // Carpets stand on a floor block, which takes one layer of the height the user set.
+  const layers = cap > 0 ? Math.min(384, Math.max(3, Math.floor(cap))) - pool.some(c => needsFloor(blockOf(c.i).id)) : 0;
   const opts = Object.fromEntries(KNOBS.map(o => [o, +$(o).value]));
-  const { color, tone } = convert(ctx.getImageData(0, 0, w * k, h * k).data, k, w, h, pool, { ...opts, stairs: radio('style') === 'stairs' });
+  const { color, tone } = convert(ctx.getImageData(0, 0, w * k, h * k).data, k, w, h, pool, { ...opts, stairs, layers });
   for (let p = 0; p < color.length; p++) color[p] = pool[color[p]].i;
   const names = COLORS.map((_, i) => blockOf(i)), tally = new Uint32Array(COLORS.length);
   for (const c of color) tally[c]++;
@@ -364,7 +368,7 @@ function showOrigin() {
     Object.assign(document.createElement('b'), { textContent: `${o.x}, ${y - base}, ${o.z}` }),
     `배치 기준에 X, Y, Z 순서로 넣으세요. 지도에 찍히는 곳은 X ${o.x}부터 ${o.x + dim.w - 1}, Z ${o.z + 1}부터 ${o.z + dim.h}까지예요. 완성한 지도는 이 구역 밖에 거세요. 안에 걸면 그림 위에 초록색 액자 표식이 찍혀요.`
     + (dim.cols * dim.rows > 1 ? ' 넣은 좌표가 왼쪽 위 지도예요. 빈 지도는 칸마다 하나씩 그 안에서 펴세요.' : '')
-    + (top > 320 ? ` 맨 위 높이(Y ${top - 1})가 건축 한계(Y 319)를 넘어요. 깔 높이를 낮추거나 평평하게 바꾸세요.` : ''));
+    + (top > 320 ? ` 맨 위 높이(Y ${top - 1})가 건축 한계(Y 319)를 넘어요. 깔 높이 Y나 최대 높이를 낮추세요.` : ''));
 }
 
 /* Events */
@@ -402,7 +406,7 @@ for (const b of document.querySelectorAll('[data-sample]')) b.onclick = () => {
 drag($('crop'), (x, y) => { const k = dim.w / $('crop').clientWidth; pan(x * k, y * k); });
 $('crop').onkeydown = e => { const m = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (m) { e.preventDefault(); pan(...m); } };
 $('crop').addEventListener('wheel', e => { e.preventDefault(); $('zoom').value = +$('zoom').value - e.deltaY / 12; refresh(); }, { passive: false });
-for (const id of ['zoom', 'bg', 'carpet', ...KNOBS]) $(id).oninput = () => { labelKnobs(); refresh(); };
+for (const id of ['zoom', 'bg', 'carpet', 'maxHeight', ...KNOBS]) $(id).oninput = () => { labelKnobs(); refresh(); };
 $('preset').onchange = applyPreset;
 $('cols').onchange = $('mapRows').onchange = () => {
   const cols = +$('cols').value, rows = +$('mapRows').value, big = Math.max(cols, rows);

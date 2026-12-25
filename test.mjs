@@ -59,6 +59,20 @@ assert.equal(structureNbt(b)[0], 10);
   assert.deepEqual(s.size, [384, 257, 257]);
 }
 
+// A height cap holds on noise, on climbs and on even areas, and leaves pictures that already fit alone.
+{
+  const noise = square(() => [0, 1, 2].map(() => Math.random() * 256 | 0)), o = { ...opts, stairs: true };
+  const free = convert(noise, 1, N, N, COLORS, o), top = r => Math.max(...heights(r.tone, N, N)) + 1;
+  for (const layers of [2, 5, 20]) assert.ok(top(convert(noise, 1, N, N, COLORS, { ...o, layers })) <= layers);
+  assert.deepEqual(convert(noise, 1, N, N, COLORS, { ...o, layers: top(free) }), free);
+  // White climbs 128 blocks when free. Capped, it stays one even tone instead of striping.
+  const white = square(() => [255, 255, 255]);
+  assert.equal(top(convert(white, 1, N, N, COLORS, o)), 129);
+  const flatWhite = convert(white, 1, N, N, COLORS, { ...o, layers: 10 });
+  assert.equal(new Set(flatWhite.tone).size, 1);
+  assert.equal(top(flatWhite), 1);
+}
+
 // Light colors match lightmap.fsh evaluated with the game's own constants.
 const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 0.006, `${a} vs ${b}`));
 near(light('day').map, [1, 1, 1]);

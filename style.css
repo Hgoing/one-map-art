@@ -39,6 +39,7 @@ h3 { font-size: 15px; font-weight: 600; margin-top: 6px; }
 .rail label { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; }
 .rail input[type=range], .rail input[type=text], .rail input[type=number] { grid-column: 1 / -1; width: 100%; }
 .rail .check { display: inline-flex; align-items: center; gap: 7px; }
+#maxHeight { width: 8em; }
 .note { color: var(--soft); font-size: 13.5px; }
 .note.error { color: #8a1f1f; font-weight: 600; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

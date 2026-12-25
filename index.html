@@ -8,7 +8,7 @@
 <link rel="icon" href="samples/cat.svg">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@2/dist/galmuri.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <main class="stage">
@@ -106,6 +106,7 @@
       <label><input type="radio" name="style" value="flat" checked><span>평평하게</span></label>
       <label><input type="radio" name="style" value="stairs"><span>계단식 (색 3배)</span></label>
     </fieldset>
+    <label class="check" id="capRow" hidden>최대 높이 <input type="number" id="maxHeight" min="3" max="384" step="1" value="32" placeholder="제한 없음"> 칸</label>
     <label class="check"><input type="checkbox" id="carpet"> 양털 대신 양탄자 쓰기</label>
     <p class="note" id="summary"></p>
     <ul id="materials"></ul>
@@ -132,6 +133,6 @@
   <p class="note error" id="texNote" role="status" hidden>게임 텍스처를 받지 못해 지도 색으로 보여 드려요. 인터넷 연결을 확인하고 새로고침해 주세요.</p>
   <footer class="note">Mojang·Microsoft와 관계없는 팬 도구예요. 지도 색은 Java 에디션 26.3 기준이고, 블록 텍스처는 Mojang 서버에서 바로 받아 와요.</footer>
 </aside>
-<script type="module" src="app.js?v=5"></script>
+<script type="module" src="app.js?v=6"></script>
 </body>
 </html>
