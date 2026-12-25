@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import { COLORS, shade } from './lib/palette.js';
+import { N, convert, heights, mapOrigin } from './lib/convert.js';
+import { build, structureNbt, FILLER } from './lib/schematic.js';
+
+const opts = { stairs: false, maxColors: 99, dither: 0, despeckle: 0, lines: 0, sharpen: 0, saturation: 1, contrast: 1, brightness: 0 };
+const square = f => { const a = new Uint8ClampedArray(N * N * 4); for (let i = 0; i < N * N; i++) a.set([...f(i % N, i / N | 0), 255], i * 4); return a; };
+
+// Every palette color maps to itself on a stairs build (no range scaling there).
+for (const [i, c] of COLORS.entries()) {
+  const r = convert(square(() => c.rgb), 1, COLORS, { ...opts, stairs: true });
+  assert.deepEqual(shade(COLORS[r.color[0]].rgb, r.tone[0]), c.rgb, c.key);
+}
+
+// Heights reproduce every tone and stay as low as possible.
+const tone = Uint8Array.from({ length: N * N }, () => Math.random() * 3 | 0), H = heights(tone);
+for (let x = 0; x < N; x++) {
+  let min = 255;
+  for (let z = 1; z <= N; z++) {
+    assert.equal(Math.sign(H[z * N + x] - H[(z - 1) * N + x]), tone[(z - 1) * N + x] - 1);
+    min = Math.min(min, H[z * N + x], H[(z - 1) * N + x]);
+  }
+  assert.equal(min, 0);
+}
+assert.equal(Math.max(...heights(new Uint8Array(N * N).fill(2))), 128);
+
+// A lone low-contrast speck merges; a high-contrast one stays.
+const speck = c => convert(square((x, y) => x === 9 && y === 9 ? c : [112, 112, 112]), 1, COLORS, { ...opts, stairs: true, despeckle: 2 });
+assert.equal(new Set(speck([100, 100, 100]).color).size, 1);
+assert.equal(new Set(speck([255, 255, 255]).color).size, 2);
+
+// The color limit holds.
+const many = convert(square((x, y) => [x * 2, y * 2, 128]), 1, COLORS, { ...opts, maxColors: 6 });
+assert.ok(new Set(many.color).size <= 6);
+
+// A few off-color pixels do not add a block to the shopping list.
+const stray = convert(square((x, y) => y === 5 && x < 6 ? [120, 80, 60] : [112, 112, 112]), 1, COLORS, { ...opts, stairs: true });
+assert.ok(new Set(stray.color).size <= 2);
+
+// Structure: carpets get a floor, helper row is present, size fits.
+const flat = new Uint8Array(N * N).fill(1);
+const b = build(Array(N * N).fill('red_carpet'), flat);
+assert.deepEqual(b.size, [128, 2, 129]);
+assert.equal(b.blocks.length, N * N * 2 + N);
+assert.equal(b.blocks.filter(q => q[2] === 0 && q[3] === FILLER).length, N);
+assert.equal(structureNbt(b)[0], 10);
+
+assert.deepEqual(mapOrigin(300, 500), { x: 192, z: 447 });
+assert.deepEqual(mapOrigin(-64, -65), { x: -64, z: -193 });
+
+// Compare with colors dumped from the game, when a dump is given: node test.mjs dump.txt
+const dump = process.argv[2];
+if (dump && existsSync(dump)) {
+  const hex = {}, block = {};
+  for (const l of readFileSync(dump, 'utf8').split('\n')) {
+    const f = l.split('\t');
+    if (f[0] === 'C') hex[f[1]] = f[3];
+    if (f[0] === 'K') block[f[1].match(/minecraft:(\w+)/)[1]] = hex[f[3]];
+  }
+  for (const c of COLORS) for (const [id] of c.blocks) assert.equal(block[id], c.hex, id);
+  for (const c of COLORS) for (const [id] of c.blocks) if (id.endsWith('_wool')) assert.equal(block[id.replace('_wool', '_carpet')], c.hex);
+  console.log('game colors ok');
+}
+console.log('ok');
