@@ -1,9 +1,10 @@
 import { COLORS, shade } from './lib/palette.js';
-import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=6';
-import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=6';
+import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=7';
+import { classify, tune, viewDistance } from './lib/auto.js?v=7';
+import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=7';
 import { loadTextures, face } from './lib/textures.js';
-import { light } from './lib/light.js?v=6';
-import { project } from './lib/project.js?v=6';
+import { light } from './lib/light.js?v=7';
+import { project } from './lib/project.js?v=7';
 
 const $ = id => document.getElementById(id);
 const PRESETS = {
@@ -15,7 +16,7 @@ const KNOBS = Object.keys(PRESETS.art);
 const FILLER_HEX = '#707070';
 const dim = { cols: 1, rows: 1, w: MAP, h: MAP }; // maps, then blocks
 
-const state = { img: null, cx: 0.5, cy: 0.5, removed: new Set(), choice: {}, focus: null, result: null };
+const state = { img: null, cx: 0.5, cy: 0.5, removed: new Set(), choice: {}, focus: null, result: null, auto: true, tune: false }; // auto: knobs follow the map count; tune: fit them on the next draw
 const radio = name => document.querySelector(`input[name=${name}]:checked`).value;
 const canvas = (w, h = w) => Object.assign(document.createElement('canvas'), { width: w, height: h });
 const hexOf = i => '#' + COLORS[i].hex;
@@ -32,7 +33,7 @@ async function load(src, revoke) {
   Object.assign(state, { img, cx: 0.5, cy: 0.5 });
   fillCrop();
   say('message', '끌어서 자리를 맞추세요. 한 장으로 만들 땐 얼굴처럼 중요한 부분만 크게 담으면 또렷해요.');
-  refresh();
+  autoFit();
   return true;
 }
 const loadFile = f => f && load(URL.createObjectURL(f), true).then(ok => { if (ok) $('name').value = f.name.replace(/\.[^.]*$/, '').slice(0, 40) || '맵아트'; });
@@ -48,6 +49,23 @@ function drawCrop(ctx, k, smooth) { // k: canvas pixels per block
   ctx.imageSmoothingEnabled = smooth;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, dim.w * k / 2 - cx * w, dim.h * k / 2 - cy * h, w, h);
+}
+/** The visible part at its own resolution, to tell the kind of picture. Large ones give 3x3 patches. */
+function closeUp() {
+  const { img, cx, cy } = state, iw = img.naturalWidth, ih = img.naturalHeight, s = scale();
+  const cuts = (size, c, blocks) => {
+    const from = Math.floor(Math.max(0, c * size - blocks / 2 / s)), len = Math.max(1, Math.ceil(Math.min(size, c * size + blocks / 2 / s)) - from);
+    return len <= 768 ? [[from, len]] : [0, 1, 2].map(i => [from + Math.round((len - 256) * i / 2), 256]);
+  };
+  const xs = cuts(iw, cx, dim.w), ys = cuts(ih, cy, dim.h), W = xs.length * xs[0][1], H = ys.length * ys[0][1];
+  const ctx = canvas(W, H).getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = $('bg').value; ctx.fillRect(0, 0, W, H);
+  xs.forEach(([x, w], i) => ys.forEach(([y, h], j) => {
+    ctx.save(); ctx.beginPath(); ctx.rect(i * w, j * h, w, h); ctx.clip();
+    ctx.drawImage(img, i * w - x, j * h - y, iw, ih);
+    ctx.restore();
+  }));
+  return [ctx.getImageData(0, 0, W, H).data, W, H];
 }
 function showCrop(smooth) {
   const c = $('crop'), k = 688 / Math.max(dim.w, dim.h);
@@ -73,7 +91,10 @@ const blockOf = i => {
 };
 
 function compute() {
-  const { w, h } = dim, smooth = radio('preset') !== 'pixel';
+  const { w, h } = dim, fit = state.tune;
+  state.tune = false;
+  if (fit) document.querySelector(`input[name=preset][value=${classify(...closeUp())}]`).checked = true;
+  const smooth = radio('preset') !== 'pixel';
   showCrop(smooth);
   const k = Math.max(1, Math.min(4, Math.floor(Math.sqrt(2 ** 22 / (w * h))))); // source samples per block, per axis
   const src = canvas(w * k, h * k), ctx = src.getContext('2d', { willReadFrequently: true });
@@ -83,8 +104,10 @@ function compute() {
   $('capRow').hidden = !stairs;
   // Carpets stand on a floor block, which takes one layer of the height the user set.
   const layers = cap > 0 ? Math.min(384, Math.max(3, Math.floor(cap))) - pool.some(c => needsFloor(blockOf(c.i).id)) : 0;
+  const px = ctx.getImageData(0, 0, w * k, h * k).data;
+  if (fit) setKnobs(tune(px, k, w, h, pool, { kind: radio('preset'), stairs, shrink: 1 / scale() }));
   const opts = Object.fromEntries(KNOBS.map(o => [o, +$(o).value]));
-  const { color, tone } = convert(ctx.getImageData(0, 0, w * k, h * k).data, k, w, h, pool, { ...opts, stairs, layers });
+  const { color, tone } = convert(px, k, w, h, pool, { ...opts, stairs, layers });
   for (let p = 0; p < color.length; p++) color[p] = pool[color[p]].i;
   const names = COLORS.map((_, i) => blockOf(i)), tally = new Uint32Array(COLORS.length);
   for (const c of color) tally[c]++;
@@ -95,6 +118,7 @@ function compute() {
   const small = paint(p => shades[color[p]][tone[p]]);
   if (state.focus !== null && !counts.has(state.focus)) state.focus = null;
   state.result = { color, H, base, high: H.reduce((m, v) => Math.max(m, v), 0) + base + 1, names, counts, small, src, filler: w + floor, poolSize: pool.length };
+  if (fit) say('tuned', fitNote(opts, counts.size));
 }
 /** One pixel per block. */
 function paint(rgbAt) {
@@ -107,7 +131,25 @@ function paint(rgbAt) {
 let queued = 0;
 function refresh() {
   if (!state.img || queued) return;
-  queued = requestAnimationFrame(() => { queued = 0; compute(); drawView(); listMaterials(); showOrigin(); });
+  const run = () => { queued = 0; compute(); drawView(); listMaterials(); showOrigin(); };
+  queued = requestAnimationFrame(state.tune ? () => setTimeout(run) : run); // fitting takes a while: let the note show first
+}
+
+/* Automatic fit */
+function autoFit() {
+  if (!state.img) return;
+  state.auto = state.tune = true;
+  say('tuned', '그림을 살펴보고 맞추는 중이에요…');
+  refresh();
+}
+function byHand() {
+  state.auto = state.tune = false;
+  say('tuned', '직접 고른 값이에요. 지도 장수를 바꿔도 그대로 둬요.');
+}
+function fitNote(o, kinds) {
+  const kind = { art: '그림·캐릭터로', photo: '사진으로', pixel: '픽셀·로고로' }[radio('preset')];
+  const why = [o.lines >= 0.3 && '얇은 선을 살렸어요', o.dither >= 0.25 && '색을 섞어 찍어 부드럽게 했어요'].filter(Boolean);
+  return `${kind} 보고 ${dim.cols}×${dim.rows}장에 맞췄어요. 블록은 ${kinds}종이에요.${why.map(t => ` ${t}.`).join('')}`;
 }
 
 /* Wall view: one block is B px, the camera uses the default 70 degree field of view */
@@ -384,7 +426,7 @@ function drag(el, move) {
   el.addEventListener('pointermove', e => { if (el.hasPointerCapture(e.pointerId)) move(e.movementX, e.movementY); });
 }
 function labelKnobs() { for (const k of KNOBS) $(k).parentElement.querySelector('output').textContent = k === 'maxColors' ? `최대 ${$(k).value}종` : $(k).value; }
-function applyPreset() { for (const [k, v] of Object.entries(PRESETS[radio('preset')])) $(k).value = v; labelKnobs(); refresh(); }
+function setKnobs(values) { for (const [k, v] of Object.entries(values)) $(k).value = v; labelKnobs(); }
 
 const tabs = [...document.querySelectorAll('[role=tab]')];
 tabs.forEach((t, i) => {
@@ -400,14 +442,15 @@ addEventListener('dragover', e => { e.preventDefault(); document.body.classList.
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
 addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); loadFile(e.dataTransfer.files[0]); });
 for (const b of document.querySelectorAll('[data-sample]')) b.onclick = () => {
-  document.querySelector(`input[name=preset][value=${b.dataset.sample === 'cat' ? 'art' : 'photo'}]`).checked = true;
-  applyPreset(); load(`samples/${b.dataset.sample}.svg`); $('name').value = b.dataset.sample === 'cat' ? '고양이' : '호수';
+  load(`samples/${b.dataset.sample}.svg`); $('name').value = b.dataset.sample === 'cat' ? '고양이' : '호수';
 };
 drag($('crop'), (x, y) => { const k = dim.w / $('crop').clientWidth; pan(x * k, y * k); });
 $('crop').onkeydown = e => { const m = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (m) { e.preventDefault(); pan(...m); } };
 $('crop').addEventListener('wheel', e => { e.preventDefault(); $('zoom').value = +$('zoom').value - e.deltaY / 12; refresh(); }, { passive: false });
-for (const id of ['zoom', 'bg', 'carpet', 'maxHeight', ...KNOBS]) $(id).oninput = () => { labelKnobs(); refresh(); };
-$('preset').onchange = applyPreset;
+for (const id of ['zoom', 'bg', 'carpet', 'maxHeight']) $(id).oninput = refresh;
+for (const id of KNOBS) $(id).oninput = () => { byHand(); labelKnobs(); refresh(); };
+$('preset').onchange = () => { byHand(); setKnobs(PRESETS[radio('preset')]); refresh(); };
+$('autoFit').onclick = autoFit;
 $('cols').onchange = $('mapRows').onchange = () => {
   const cols = +$('cols').value, rows = +$('mapRows').value, big = Math.max(cols, rows);
   Object.assign(dim, { cols, rows, w: cols * MAP, h: rows * MAP });
@@ -416,9 +459,10 @@ $('cols').onchange = $('mapRows').onchange = () => {
   $('planZoom').max = 12 * big; $('isoZoom').max = 20 * big;
   $('rows').max = dim.h + 1; // before the value, which the range input clamps to it
   $('rows').value = dim.h + 1;
-  $('distance').value = Math.max(2, Math.ceil(Math.max(cols, rows * 1.3) * 1.1));
+  $('distance').value = viewDistance(cols, rows);
   if (state.img) fillCrop();
-  drawRoom(); refresh();
+  drawRoom();
+  if (state.auto) autoFit(); else refresh();
 };
 $('tier').onchange = $('style').onchange = refresh;
 
@@ -454,7 +498,7 @@ $('copyList').onclick = async () => {
 };
 
 drawRoom();
-applyPreset();
+setKnobs(PRESETS.art);
 load('samples/cat.svg');
 loadTextures().then(() => { drawRoom(); if (state.result) { drawView(); listMaterials(); } })
   .catch(() => { $('texNote').hidden = false; });

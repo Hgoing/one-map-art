@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { COLORS, shade } from './lib/palette.js';
 import { MAP as N, convert, heights, mapOrigin } from './lib/convert.js';
+import { classify, tune, viewDistance } from './lib/auto.js';
 import { light } from './lib/light.js';
 import { project } from './lib/project.js';
 import { build, structureNbt, FILLER } from './lib/schematic.js';
@@ -71,6 +72,28 @@ assert.equal(structureNbt(b)[0], 10);
   const flatWhite = convert(white, 1, N, N, COLORS, { ...o, layers: 10 });
   assert.equal(new Set(flatWhite.tone).size, 1);
   assert.equal(top(flatWhite), 1);
+}
+
+// Automatic fit: tells the kinds apart, and follows the map count.
+{
+  const wave = (x, y) => [128 + 120 * Math.sin(x / 19), 128 + 120 * Math.sin(y / 23), 128 + 120 * Math.sin((x + y) / 31)];
+  const flat = (x, y) => (x >> 4) + (y >> 4) & 1 ? [250, 250, 250] : [30, 90, 200];
+  assert.equal(classify(square(wave), N, N), 'photo');
+  assert.equal(classify(square(flat), N, N), 'pixel');
+  // A drawing: flat areas, plus a few blended edge pixels in many shades.
+  assert.equal(classify(square((x, y) => x === 64 ? [y, y, y] : flat(x, y)), N, N), 'art');
+
+  const big = (f, m, k) => { const s = N * m * k, a = new Uint8ClampedArray(s * s * 4); for (let p = 0; p < s * s; p++) a.set([...f((p % s) / s, (p / s | 0) / s), 255], p * 4); return a; };
+  const fit = (f, m, k, kind) => tune(big(f, m, k), k, N * m, N * m, COLORS, { kind, stairs: false, shrink: 4 / m });
+  const sky = (x, y) => [40 + 200 * y, 90 + 90 * x, 200 - 120 * y];
+  assert.ok(fit(sky, 4, 1, 'photo').dither > fit(sky, 1, 4, 'photo').dither); // seen from afar, mixed blocks blend
+  const thin = (x, y) => (x * 24 % 1) < 0.05 ? [20, 20, 20] : [240, 200, 80]; // lines of 0.27 blocks on one map
+  assert.ok(fit(thin, 1, 4, 'art').lines > 0.5);
+  assert.equal(fit(thin, 4, 1, 'art').lines, 0);
+  const gray = fit((x, y) => Array(3).fill(60 + 120 * x), 1, 1, 'photo');
+  assert.equal(gray.saturation, 0);
+  for (const v of Object.values(fit(() => [0, 0, 0], 1, 1, 'photo'))) assert.ok(Number.isFinite(v));
+  assert.ok(viewDistance(8, 8) > viewDistance(1, 1));
 }
 
 // Light colors match lightmap.fsh evaluated with the game's own constants.
