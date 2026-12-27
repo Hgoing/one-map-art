@@ -1,10 +1,10 @@
 import { COLORS, shade } from './lib/palette.js';
-import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=9';
-import { classify, tune, viewDistance } from './lib/auto.js?v=9';
-import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=9';
+import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=10';
+import { classify, tune, tuneStyle, viewDistance } from './lib/auto.js?v=10';
+import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=10';
 import { loadTextures, face } from './lib/textures.js';
-import { light } from './lib/light.js?v=9';
-import { project } from './lib/project.js?v=9';
+import { light } from './lib/light.js?v=10';
+import { project } from './lib/project.js?v=10';
 
 const $ = id => document.getElementById(id);
 const PRESETS = {
@@ -16,7 +16,7 @@ const KNOBS = Object.keys(PRESETS.art);
 const FILLER_HEX = '#707070';
 const dim = { cols: 1, rows: 1, w: MAP, h: MAP }; // maps, then blocks
 
-const state = { img: null, cx: 0.5, cy: 0.5, removed: new Set(), choice: {}, focus: null, result: null, auto: true, tune: false }; // auto: knobs follow the map count; tune: fit them on the next draw
+const state = { img: null, cx: 0.5, cy: 0.5, removed: new Set(), choice: {}, focus: null, result: null, auto: true, tune: false, stairs: false }; // auto: knobs follow the map count; tune: fit them on the next draw
 const radio = name => document.querySelector(`input[name=${name}]:checked`).value;
 const canvas = (w, h = w) => Object.assign(document.createElement('canvas'), { width: w, height: h });
 const hexOf = i => '#' + COLORS[i].hex;
@@ -111,12 +111,18 @@ function compute() {
   const src = canvas(w * k, h * k), ctx = src.getContext('2d', { willReadFrequently: true });
   drawCrop(ctx, k, smooth);
   const pool = COLORS.map((c, i) => ({ ...c, i })).filter(c => c.tier <= +radio('tier') && !state.removed.has(c.key));
-  const stairs = radio('style') === 'stairs', cap = $('maxHeight').valueAsNumber;
-  $('capRow').hidden = !stairs;
+  const style = radio('style'), cap = $('maxHeight').valueAsNumber;
+  $('capRow').hidden = style === 'flat';
   // Carpets stand on a floor block, which takes one layer of the height the user set.
   const layers = cap > 0 ? Math.min(384, Math.max(3, Math.floor(cap))) - pool.some(c => needsFloor(blockOf(c.i).id)) : 0;
   const px = ctx.getImageData(0, 0, w * k, h * k).data;
-  if (fit) setKnobs(tune(px, k, w, h, pool, { kind: radio('preset'), stairs, shrink: 1 / scale() }));
+  if (style !== 'auto') state.stairs = style === 'stairs';
+  if (fit) {
+    const o = { kind: radio('preset'), stairs: state.stairs, shrink: 1 / scale(), layers }, best = (style === 'auto' ? tuneStyle : tune)(px, k, w, h, pool, o);
+    if (style === 'auto') state.stairs = best.stairs;
+    setKnobs(best.knobs);
+  }
+  const { stairs } = state;
   const opts = Object.fromEntries(KNOBS.map(o => [o, +$(o).value]));
   const { color, tone } = convert(px, k, w, h, pool, { ...opts, stairs, layers });
   for (let p = 0; p < color.length; p++) color[p] = pool[color[p]].i;
@@ -159,7 +165,8 @@ function byHand() {
 }
 function fitNote(o, kinds) {
   const kind = { art: '그림·캐릭터로', photo: '사진으로', pixel: '픽셀·로고로' }[radio('preset')];
-  const why = [o.lines >= 0.3 && '얇은 선을 살렸어요', o.dither >= 0.25 && '색을 섞어 찍어 부드럽게 했어요'].filter(Boolean);
+  const why = [o.lines >= 0.3 && '얇은 선을 살렸어요', o.dither >= 0.25 && '색을 섞어 찍어 부드럽게 했어요',
+    radio('style') === 'auto' && (state.stairs ? '계단식이 원본에 더 가까워서 골랐어요' : '이 높이에서는 평평하게 까는 쪽이 원본에 더 가까워서 골랐어요')].filter(Boolean);
   return `${kind} 보고 ${dim.cols}×${dim.rows}장에 맞췄어요. 블록은 ${kinds}종이에요.${why.map(t => ` ${t}.`).join('')}`;
 }
 
@@ -339,7 +346,7 @@ function hover(e) {
   const [x, y] = planCell(e).map(Math.floor);
   if (x < 0 || y < 0 || x >= dim.w || y >= dim.h) return;
   const { color, names, H } = state.result, h = H[(y + 1) * dim.w + x];
-  $('hover').textContent = `${names[color[y * dim.w + x]].name}, 왼쪽에서 ${x + 1}칸, 위에서 ${y + 1}칸${radio('style') === 'stairs' ? `, 높이 ${h}` : ''}`;
+  $('hover').textContent = `${names[color[y * dim.w + x]].name}, 왼쪽에서 ${x + 1}칸, 위에서 ${y + 1}칸${state.stairs ? `, 높이 ${h}` : ''}`;
 }
 function zoomPlan(z, e) {
   const at = e && planCell(e);
@@ -475,7 +482,9 @@ $('cols').onchange = $('mapRows').onchange = () => {
   drawRoom();
   if (state.auto) autoFit(); else refresh();
 };
-$('tier').onchange = $('style').onchange = refresh;
+// Blocks, build style and height change which knobs fit best.
+$('tier').onchange = $('maxHeight').onchange = () => { if (state.auto) autoFit(); else refresh(); };
+$('style').onchange = () => { if (state.auto || radio('style') === 'auto') autoFit(); else refresh(); };
 
 const clampLook = () => { look.yaw = Math.max(-55, Math.min(55, look.yaw)); look.pitch = Math.max(-25, Math.min(25, look.pitch)); };
 drag($('room'), (x, y) => { look.yaw += x / 5; look.pitch -= y / 5; clampLook(); drawCamera(); });
