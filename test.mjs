@@ -41,6 +41,14 @@ assert.ok(new Set(many.color).size <= 6);
 const stray = convert(square((x, y) => y === 5 && x < 6 ? [120, 80, 60] : [112, 112, 112]), 1, N, N, COLORS, { ...opts, stairs: true });
 assert.ok(new Set(stray.color).size <= 2);
 
+// A small spot whose hue stands out keeps its color, as blue eyes on a warm face must. By area alone it would lose.
+const eye = convert(square((x, y) => {
+  if (x >= 60 && x < 64 && y >= 60 && y < 62) return [92, 128, 190];
+  const l = (x * 3 % 128) / 127; // warm, from hair to skin
+  return [30 + l * 210, 25 + l * (120 + y), 20 + l * (150 - y / 2)];
+}), 1, N, N, COLORS, { ...opts, maxColors: 12 });
+assert.equal(COLORS[eye.color[60 * N + 60]].key, 'light_blue');
+
 // Structure: carpets get a floor, helper row is present, size fits.
 const flat = new Uint8Array(N * N).fill(1);
 const b = build(Array(N * N).fill('red_carpet'), heights(flat, N, N), N, N);

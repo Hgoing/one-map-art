@@ -1,10 +1,10 @@
 import { COLORS, shade } from './lib/palette.js';
-import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=7';
-import { classify, tune, viewDistance } from './lib/auto.js?v=7';
-import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=7';
+import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=8';
+import { classify, tune, viewDistance } from './lib/auto.js?v=8';
+import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=8';
 import { loadTextures, face } from './lib/textures.js';
-import { light } from './lib/light.js?v=7';
-import { project } from './lib/project.js?v=7';
+import { light } from './lib/light.js?v=8';
+import { project } from './lib/project.js?v=8';
 
 const $ = id => document.getElementById(id);
 const PRESETS = {
