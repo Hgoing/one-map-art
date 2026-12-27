@@ -106,9 +106,12 @@ assert.equal(structureNbt(b)[0], 10);
   assert.equal(gray.saturation, 0);
   for (const v of Object.values(fit(() => [0, 0, 0], 1, 1, 'photo'))) assert.ok(Number.isFinite(v));
   // Stairs for shading they can show; flat when large even areas could not climb under the cap.
-  const style = (f, layers) => tuneStyle(big(f, 1, 1), 1, N, N, COLORS.filter(c => c.tier === 1), { kind: 'photo', shrink: 1, layers }).stairs;
+  const easy = COLORS.filter(c => c.tier === 1), style = (f, cap) => tuneStyle(big(f, 1, 1), 1, N, N, easy, { kind: 'photo', shrink: 1, caps: [cap] }).stairs;
   assert.equal(style((x, y) => { const l = 0.5 + 0.4 * Math.sin(y * 40) * Math.cos(x * 9); return [230 * l, 180 * l, 150 * l]; }, 32), true);
   assert.equal(style((x, y) => x < 0.5 ? [102, 153, 216] : [89, 47, 24], 8), false);
+  // The height stops where more does not help: 30 rows up and 30 rows down need about 30 layers, not 200.
+  const bands = tune(big((x, y) => (y * N / 30 | 0) % 2 ? [17, 17, 17] : [209, 177, 161], 1, 1), 1, N, N, easy, { kind: 'pixel', stairs: true, shrink: 1, caps: [8, 16, 32, 64, 128, 200] });
+  assert.equal(bands.layers, 32);
   assert.ok(viewDistance(8, 8) > viewDistance(1, 1));
 }
 

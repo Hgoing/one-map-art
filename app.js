@@ -1,10 +1,10 @@
 import { COLORS, shade } from './lib/palette.js';
-import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=10';
-import { classify, tune, tuneStyle, viewDistance } from './lib/auto.js?v=10';
-import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=10';
+import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=11';
+import { classify, tune, tuneStyle, viewDistance } from './lib/auto.js?v=11';
+import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=11';
 import { loadTextures, face } from './lib/textures.js';
-import { light } from './lib/light.js?v=10';
-import { project } from './lib/project.js?v=10';
+import { light } from './lib/light.js?v=11';
+import { project } from './lib/project.js?v=11';
 
 const $ = id => document.getElementById(id);
 const PRESETS = {
@@ -101,6 +101,12 @@ const blockOf = i => {
   return { id, name, how };
 };
 
+/** Heights worth trying, within the build limit above the chosen Y. */
+function capChoices() {
+  const y = $('py').valueAsNumber, room = Math.max(3, Math.min(384, Number.isFinite(y) ? 320 - y : 384));
+  return [...[16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 256].filter(c => c < room), room];
+}
+
 function compute() {
   const { w, h } = dim, fit = state.tune;
   state.tune = false;
@@ -112,17 +118,19 @@ function compute() {
   drawCrop(ctx, k, smooth);
   const pool = COLORS.map((c, i) => ({ ...c, i })).filter(c => c.tier <= +radio('tier') && !state.removed.has(c.key));
   const style = radio('style'), cap = $('maxHeight').valueAsNumber;
-  $('capRow').hidden = style === 'flat';
   // Carpets stand on a floor block, which takes one layer of the height the user set.
-  const layers = cap > 0 ? Math.min(384, Math.max(3, Math.floor(cap))) - pool.some(c => needsFloor(blockOf(c.i).id)) : 0;
+  const floorLayer = +pool.some(c => needsFloor(blockOf(c.i).id)), autoCap = $('autoHeight').checked;
+  let layers = cap > 0 ? Math.min(384, Math.max(3, Math.floor(cap))) - floorLayer : 0;
   const px = ctx.getImageData(0, 0, w * k, h * k).data;
   if (style !== 'auto') state.stairs = style === 'stairs';
   if (fit) {
-    const o = { kind: radio('preset'), stairs: state.stairs, shrink: 1 / scale(), layers }, best = (style === 'auto' ? tuneStyle : tune)(px, k, w, h, pool, o);
-    if (style === 'auto') state.stairs = best.stairs;
+    const o = { kind: radio('preset'), stairs: state.stairs, shrink: 1 / scale(), caps: autoCap ? capChoices().map(c => c - floorLayer) : [layers] }, best = (style === 'auto' ? tuneStyle : tune)(px, k, w, h, pool, o);
+    state.stairs = best.stairs;
+    if (autoCap && best.stairs) $('maxHeight').value = (layers = best.layers) + floorLayer;
     setKnobs(best.knobs);
   }
   const { stairs } = state;
+  $('capRow').hidden = style === 'flat' || autoCap && !stairs;
   const opts = Object.fromEntries(KNOBS.map(o => [o, +$(o).value]));
   const { color, tone } = convert(px, k, w, h, pool, { ...opts, stairs, layers });
   for (let p = 0; p < color.length; p++) color[p] = pool[color[p]].i;
@@ -166,7 +174,8 @@ function byHand() {
 function fitNote(o, kinds) {
   const kind = { art: '그림·캐릭터로', photo: '사진으로', pixel: '픽셀·로고로' }[radio('preset')];
   const why = [o.lines >= 0.3 && '얇은 선을 살렸어요', o.dither >= 0.25 && '색을 섞어 찍어 부드럽게 했어요',
-    radio('style') === 'auto' && (state.stairs ? '계단식이 원본에 더 가까워서 골랐어요' : '이 높이에서는 평평하게 까는 쪽이 원본에 더 가까워서 골랐어요')].filter(Boolean);
+    radio('style') === 'auto' && (state.stairs ? '계단식이 원본에 더 가까워서 골랐어요' : '높이 쌓는 수고에 비해 나아지는 게 적어서 평평하게 골랐어요'),
+    state.stairs && $('autoHeight').checked && `높이는 ${$('maxHeight').value}칸으로 맞췄어요`].filter(Boolean);
   return `${kind} 보고 ${dim.cols}×${dim.rows}장에 맞췄어요. 블록은 ${kinds}종이에요.${why.map(t => ` ${t}.`).join('')}`;
 }
 
@@ -465,7 +474,9 @@ for (const b of document.querySelectorAll('[data-sample]')) b.onclick = () => {
 drag($('crop'), (x, y) => { const k = dim.w / $('crop').clientWidth; pan(x * k, y * k); });
 $('crop').onkeydown = e => { const m = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (m) { e.preventDefault(); pan(...m); } };
 $('crop').addEventListener('wheel', e => { e.preventDefault(); $('zoom').value = +$('zoom').value - e.deltaY / 12; refresh(); }, { passive: false });
-for (const id of ['zoom', 'bg', 'carpet', 'maxHeight']) $(id).oninput = refresh;
+for (const id of ['zoom', 'bg', 'carpet']) $(id).oninput = refresh;
+$('maxHeight').oninput = () => { $('autoHeight').checked = false; refresh(); };
+$('autoHeight').onchange = () => { if ($('autoHeight').checked) autoFit(); };
 for (const id of KNOBS) $(id).oninput = () => { byHand(); labelKnobs(); refresh(); };
 $('preset').onchange = () => { byHand(); setKnobs(PRESETS[radio('preset')]); refresh(); };
 $('autoFit').onclick = autoFit;
@@ -504,6 +515,7 @@ $('planCanvas').addEventListener('pointermove', hover);
 drag($('planCanvas'), (x, y) => { const k = planGeom.dpr / planGeom.d; plan.x -= x * k; plan.y -= y * k; drawPlan(); });
 $('planCanvas').addEventListener('wheel', e => { e.preventDefault(); zoomPlan(plan.zoom * Math.exp(-e.deltaY / 400), e); }, { passive: false });
 for (const id of ['px', 'py', 'pz']) $(id).oninput = showOrigin;
+$('py').onchange = () => { if (state.auto && $('autoHeight').checked) autoFit(); }; // the build limit moves
 addEventListener('resize', drawView);
 
 $('saveNbt').onclick = async () => {
