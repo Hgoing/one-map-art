@@ -1,10 +1,10 @@
 import { COLORS, shade } from './lib/palette.js';
-import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=8';
-import { classify, tune, viewDistance } from './lib/auto.js?v=8';
-import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=8';
+import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=9';
+import { classify, tune, viewDistance } from './lib/auto.js?v=9';
+import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=9';
 import { loadTextures, face } from './lib/textures.js';
-import { light } from './lib/light.js?v=8';
-import { project } from './lib/project.js?v=8';
+import { light } from './lib/light.js?v=9';
+import { project } from './lib/project.js?v=9';
 
 const $ = id => document.getElementById(id);
 const PRESETS = {
@@ -40,15 +40,26 @@ const loadFile = f => f && load(URL.createObjectURL(f), true).then(ok => { if (o
 
 // Zoom 0 shows the whole picture; each step up to 100 enlarges it, 8 times at most.
 const fits = () => [dim.w / state.img.naturalWidth, dim.h / state.img.naturalHeight];
-const scale = () => Math.min(...fits()) * 8 ** ($('zoom').value / 100); // blocks per source pixel
+const scale = () => { // blocks per source pixel
+  const s = Math.min(...fits()) * 8 ** ($('zoom').value / 100), full = Math.max(...fits());
+  return s < full && s > full * (1 - SLIVER / Math.max(dim.w, dim.h)) ? full * 1.0001 : s;
+};
+// Gaps thinner than this many blocks are an accident. They would show as a line of background color.
+const SLIVER = 2;
+/** Left or top edge of the picture in blocks, for its center c, size and the frame it sits in. */
+const edge = (c, size, frame) => {
+  const at = frame / 2 - c * size, gap = frame - at - size;
+  if (size < frame) return at;
+  return at > 0 && at < SLIVER ? 0 : gap > 0 && gap < SLIVER ? frame - size : at;
+};
 function fillCrop() { const f = fits(); $('zoom').value = 100 * Math.log(Math.max(...f) / Math.min(...f) * 1.0001) / Math.log(8); }
 function drawCrop(ctx, k, smooth) { // k: canvas pixels per block
-  const { img, cx, cy } = state, w = img.naturalWidth * scale() * k, h = img.naturalHeight * scale() * k;
+  const { img, cx, cy } = state, w = img.naturalWidth * scale(), h = img.naturalHeight * scale();
   ctx.fillStyle = $('bg').value;
   ctx.fillRect(0, 0, dim.w * k, dim.h * k);
   ctx.imageSmoothingEnabled = smooth;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, dim.w * k / 2 - cx * w, dim.h * k / 2 - cy * h, w, h);
+  ctx.drawImage(img, edge(cx, w, dim.w) * k, edge(cy, h, dim.h) * k, w * k, h * k);
 }
 /** The visible part at its own resolution, to tell the kind of picture. Large ones give 3x3 patches. */
 function closeUp() {

@@ -49,6 +49,10 @@ const eye = convert(square((x, y) => {
 }), 1, N, N, COLORS, { ...opts, maxColors: 12 });
 assert.equal(COLORS[eye.color[60 * N + 60]].key, 'light_blue');
 
+// Sharpening adds no light halo: along a dark-light edge nothing gets brighter than the light side.
+const halo = convert(square(x => x < 64 ? [40, 40, 40] : [150, 150, 150]), 1, N, N, COLORS, { ...opts, sharpen: 1.5 });
+assert.equal(halo.color[60 * N + 64], halo.color[60 * N + 100]);
+
 // Structure: carpets get a floor, helper row is present, size fits.
 const flat = new Uint8Array(N * N).fill(1);
 const b = build(Array(N * N).fill('red_carpet'), heights(flat, N, N), N, N);
