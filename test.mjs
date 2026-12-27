@@ -90,10 +90,15 @@ assert.equal(structureNbt(b)[0], 10);
 {
   const wave = (x, y) => [128 + 120 * Math.sin(x / 19), 128 + 120 * Math.sin(y / 23), 128 + 120 * Math.sin((x + y) / 31)];
   const flat = (x, y) => (x >> 4) + (y >> 4) & 1 ? [250, 250, 250] : [30, 90, 200];
-  assert.equal(classify(square(wave), N, N), 'photo');
-  assert.equal(classify(square(flat), N, N), 'pixel');
+  const kind = f => classify(square(f), square(f), N, N);
+  assert.equal(kind(wave), 'photo');
+  assert.equal(kind(flat), 'pixel');
   // A drawing: flat areas, plus a few blended edge pixels in many shades.
-  assert.equal(classify(square((x, y) => x === 64 ? [y, y, y] : flat(x, y)), N, N), 'art');
+  assert.equal(kind((x, y) => x === 64 ? [y, y, y] : flat(x, y)), 'art');
+  // Shaded like anime: soft gradients in many colors, split by dark outlines. The same without outlines but with grain is a photo.
+  const soft = (x, y) => [120 + x, 90 + y / 2 + x / 4, 200 - y], grain = (x, y) => (x * 7919 + y * 104729) % 31 - 15;
+  assert.equal(kind((x, y) => x % 24 < 2 || y % 24 < 2 ? [25, 20, 30] : soft(x, y)), 'art');
+  assert.equal(kind((x, y) => soft(x, y).map(v => v + grain(x, y))), 'photo');
 
   const big = (f, m, k) => { const s = N * m * k, a = new Uint8ClampedArray(s * s * 4); for (let p = 0; p < s * s; p++) a.set([...f((p % s) / s, (p / s | 0) / s), 255], p * 4); return a; };
   const fit = (f, m, k, kind) => tune(big(f, m, k), k, N * m, N * m, COLORS, { kind, stairs: false, shrink: 4 / m }).knobs;
@@ -113,6 +118,13 @@ assert.equal(structureNbt(b)[0], 10);
   const bands = tune(big((x, y) => (y * N / 30 | 0) % 2 ? [17, 17, 17] : [209, 177, 161], 1, 1), 1, N, N, easy, { kind: 'pixel', stairs: true, shrink: 1, caps: [8, 16, 32, 64, 128, 200] });
   assert.equal(bands.layers, 32);
   assert.ok(viewDistance(8, 8) > viewDistance(1, 1));
+}
+
+// Merging specks keeps a small iris whose hue stands out, and still removes a speck of nearly the same color.
+{
+  const by = k => COLORS.find(c => c.key === k), pool = ['t_white', 'light_gray', 'light_blue'].map(by), tone = 1;
+  const at = (x, y) => y === 60 && x > 59 && x < 62 ? 2 : 0, r = convert(square((x, y) => shade(pool[at(x, y)].rgb, tone)), 1, N, N, pool, { ...opts, despeckle: 3 });
+  assert.equal(r.color[60 * N + 60], 2);
 }
 
 // A mouth on a face that must step down from HIGH to NORMAL steps down too, instead of vanishing.

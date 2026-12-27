@@ -1,10 +1,10 @@
 import { COLORS, shade } from './lib/palette.js';
-import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=11';
-import { classify, tune, tuneStyle, viewDistance } from './lib/auto.js?v=11';
-import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=11';
+import { MAP, convert, heights, mapOrigin } from './lib/convert.js?v=12';
+import { VIEW, classify, tune, tuneStyle, viewDistance } from './lib/auto.js?v=12';
+import { build, structureNbt, gzip, needsFloor, FILLER } from './lib/schematic.js?v=12';
 import { loadTextures, face } from './lib/textures.js';
-import { light } from './lib/light.js?v=11';
-import { project } from './lib/project.js?v=11';
+import { light } from './lib/light.js?v=12';
+import { project } from './lib/project.js?v=12';
 
 const $ = id => document.getElementById(id);
 const PRESETS = {
@@ -61,7 +61,7 @@ function drawCrop(ctx, k, smooth) { // k: canvas pixels per block
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, edge(cx, w, dim.w) * k, edge(cy, h, dim.h) * k, w * k, h * k);
 }
-/** The visible part at its own resolution, to tell the kind of picture. Large ones give 3x3 patches. */
+/** The visible part at its own resolution, to tell pixel art. Large ones give 3x3 patches. */
 function closeUp() {
   const { img, cx, cy } = state, iw = img.naturalWidth, ih = img.naturalHeight, s = scale();
   const cuts = (size, c, blocks) => {
@@ -76,7 +76,7 @@ function closeUp() {
     ctx.drawImage(img, i * w - x, j * h - y, iw, ih);
     ctx.restore();
   }));
-  return [ctx.getImageData(0, 0, W, H).data, W, H];
+  return ctx.getImageData(0, 0, W, H).data;
 }
 function showCrop(smooth) {
   const c = $('crop'), k = 688 / Math.max(dim.w, dim.h);
@@ -110,7 +110,11 @@ function capChoices() {
 function compute() {
   const { w, h } = dim, fit = state.tune;
   state.tune = false;
-  if (fit) document.querySelector(`input[name=preset][value=${classify(...closeUp())}]`).checked = true;
+  if (fit) {
+    const s = VIEW / Math.min(w, h), W = Math.round(w * s), H = Math.round(h * s), view = canvas(W, H).getContext('2d', { willReadFrequently: true });
+    drawCrop(view, s, true);
+    document.querySelector(`input[name=preset][value=${classify(closeUp(), view.getImageData(0, 0, W, H).data, W, H)}]`).checked = true;
+  }
   const smooth = radio('preset') !== 'pixel';
   showCrop(smooth);
   const k = Math.max(1, Math.min(4, Math.floor(Math.sqrt(2 ** 22 / (w * h))))); // source samples per block, per axis
